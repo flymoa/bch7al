@@ -5,7 +5,7 @@ import { File, Paths } from 'expo-file-system';
 import { useFocusEffect } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Alert } from '@/alert';
 import { Mark } from '@/components/brand';
 import { Icon, type IconName } from '@/components/icon';
@@ -40,6 +40,7 @@ export default function Settings() {
   const [visionSaved, setVisionSaved] = useState(false);
   const [visionMsg, setVisionMsg] = useState('');
   const [model, setModel] = useState<string | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [schema, setSchema] = useState<{ version: number; ok: boolean } | null>(null);
 
@@ -67,7 +68,7 @@ export default function Settings() {
       await savePref(db, 'geminiModel', used);
       setModel(used);
       setVisionSaved(true);
-      setVisionMsg('Clé valide. Les tickets seront lus avec Gemini (français et arabe).');
+      setVisionMsg('Clé valide. Gemini lira tes tickets.');
     } catch (e) {
       setVisionSaved(false);
       setVisionMsg(`La clé ne marche pas : ${String((e as Error).message ?? e)}`);
@@ -197,12 +198,24 @@ export default function Settings() {
         </Section>
 
         <Section icon="scan" title="Lecture des tickets (Gemini)">
-          <Text style={t.body}>
-            Avec une clé Gemini, la photo du ticket est lue en ligne par Google : noms en arabe, photos penchées, tickets groupés par rayon. Gratuit, sans carte bancaire. Sans clé ou sans internet, le téléphone lit le ticket lui-même.
-          </Text>
-          <Text style={t.body}>
-            Pour la clé : aistudio.google.com → « Get API key » → « Create API key », puis colle-la ici. Avec la formule gratuite, Google peut utiliser les photos envoyées pour améliorer ses services : un ticket de caisse contient peu de choses privées, mais tu le sais.
-          </Text>
+          <Text style={t.body}>Lis tes tickets en ligne avec Gemini : arabe, photos penchées. Gratuit.</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Comment obtenir une clé Gemini"
+            accessibilityState={{ expanded: helpOpen }}
+            onPress={() => setHelpOpen((o) => !o)}
+            style={st.helpRow}
+          >
+            <Text style={st.helpLabel}>Comment obtenir une clé ?</Text>
+            <Icon name={helpOpen ? 'up' : 'down'} color={colors.primary} />
+          </Pressable>
+          {helpOpen ? (
+            <View style={st.help}>
+              <Text style={t.meta}>1. Ouvre aistudio.google.com → « Get API key » → « Create API key ». Colle la clé ci-dessous.</Text>
+              <Text style={t.meta}>2. Sans clé ou sans internet, le téléphone lit le ticket lui-même. Si la limite gratuite du jour est atteinte, l'app passe au modèle suivant, puis au téléphone.</Text>
+              <Text style={t.meta}>3. Avec la formule gratuite, Google peut utiliser les photos envoyées pour améliorer ses services.</Text>
+            </View>
+          ) : null}
           <Field
             accessibilityLabel="Clé Gemini"
             value={visionKey}
@@ -219,7 +232,7 @@ export default function Settings() {
             onPress={saveVision}
             disabled={busy || (!visionKey.trim() && !visionSaved)}
           />
-          {visionMsg ? <Text style={st.status}>{visionMsg}</Text> : visionSaved ? <Text style={st.status}>Lecture Gemini activée{model ? ` · modèle ${model}` : ''}. Si la limite gratuite du jour est atteinte, l'app passe au modèle suivant puis au téléphone.</Text> : null}
+          {visionMsg ? <Text style={st.status}>{visionMsg}</Text> : visionSaved ? <Text style={st.status}>Gemini activé{model ? ` · ${model}` : ''}</Text> : null}
         </Section>
 
         <Section icon={scheme === 'dark' ? 'moon' : 'sun'} title="Apparence">
@@ -250,6 +263,9 @@ const st = sheet(() => ({
   count: { flex: 1, backgroundColor: colors.surface, borderRadius: radius.md, paddingVertical: space.md, alignItems: 'center' },
   countNum: { ...text('headlineSm'), color: colors.ink },
   status: { ...text('bodySm'), fontFamily: text('label').fontFamily, color: colors.ink },
+  helpRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
+  helpLabel: { ...text('label'), color: colors.primary },
+  help: { gap: space.sm },
   inline: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   mad: { ...text('title'), color: colors.muted },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
