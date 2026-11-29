@@ -510,9 +510,10 @@ export default function TripForm() {
                             <Pressable accessibilityRole="button" accessibilityLabel={`Ajouter ${fmtQty(stepFor(it.unit))} ${it.unit}`} onPress={() => changeQty(it.id, 1)} style={st.step}><Icon name="plus" size={size.iconDense} /></Pressable>
                           </View>
                           <Pill label="Promo" icon="promo" active={!!it.promo} onPress={() => update(it.id, { promo: !it.promo })} />
-                          <View style={ui.flex} />
-                          <IconButton icon="edit" label={`Modifier ${it.name}`} onPress={() => editLine(it)} />
-                          <IconButton icon="delete" label={`Supprimer ${it.name}`} tone="danger" onPress={() => removeLine(it.id)} />
+                          <View style={st.lineTools}>
+                            <IconButton icon="edit" label={`Modifier ${it.name}`} onPress={() => editLine(it)} />
+                            <IconButton icon="delete" label={`Supprimer ${it.name}`} tone="danger" onPress={() => removeLine(it.id)} />
+                          </View>
                         </View>
                       )}
                     </View>
@@ -589,10 +590,13 @@ const st = sheet(() => ({
   same: { flexDirection: 'row', alignItems: 'center', gap: space.sm, backgroundColor: colors.primaryContainer, ...bubble('sm'), paddingLeft: space.md, paddingRight: space.xs, paddingVertical: space.xs },
   sameText: { flex: 1, ...text('bodySm'), color: colors.onPrimaryContainer },
   sameName: { fontFamily: text('title').fontFamily },
-  lineActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingLeft: size.lead + space.md },
+  // One line that fits a phone card: starts under the tile (not the name) so the edit and delete
+  // buttons stay on screen; wraps only as a last resort at very large font sizes.
+  lineActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.sm, rowGap: space.xs },
+  lineTools: { flexDirection: 'row', alignItems: 'center', marginLeft: 'auto' },
   stepper: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderRadius: radius.pill },
-  step: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  stepValue: { ...text('priceDelta'), color: colors.ink, minWidth: 44, textAlign: 'center' },
+  step: { width: 36, height: 40, alignItems: 'center', justifyContent: 'center' },
+  stepValue: { ...text('priceDelta'), color: colors.ink, minWidth: 36, textAlign: 'center' },
   footer: { paddingHorizontal: size.screen, paddingTop: space.md, paddingBottom: space.md, gap: space.sm, backgroundColor: colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, ...floatShadow('sheet') },
   totalRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
   total: { ...text('headlineSm'), fontFamily: text('display').fontFamily, color: colors.ink, fontVariant: ['tabular-nums'] },
