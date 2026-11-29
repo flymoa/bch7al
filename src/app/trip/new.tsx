@@ -590,13 +590,13 @@ const st = sheet(() => ({
   same: { flexDirection: 'row', alignItems: 'center', gap: space.sm, backgroundColor: colors.primaryContainer, ...bubble('sm'), paddingLeft: space.md, paddingRight: space.xs, paddingVertical: space.xs },
   sameText: { flex: 1, ...text('bodySm'), color: colors.onPrimaryContainer },
   sameName: { fontFamily: text('title').fontFamily },
-  // Wraps: stepper + Promo + two icon buttons are wider than a 393 dp card, so without wrapping the
-  // edit/delete buttons were clipped off the right edge (no way to fix a scanned line's unit).
-  lineActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.sm, rowGap: space.xs, paddingLeft: size.lead + space.md },
+  // One line that fits a phone card: starts under the tile (not the name) so the edit and delete
+  // buttons stay on screen; wraps only as a last resort at very large font sizes.
+  lineActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.sm, rowGap: space.xs },
   lineTools: { flexDirection: 'row', alignItems: 'center', marginLeft: 'auto' },
   stepper: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderRadius: radius.pill },
-  step: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  stepValue: { ...text('priceDelta'), color: colors.ink, minWidth: 44, textAlign: 'center' },
+  step: { width: 36, height: 40, alignItems: 'center', justifyContent: 'center' },
+  stepValue: { ...text('priceDelta'), color: colors.ink, minWidth: 36, textAlign: 'center' },
   footer: { paddingHorizontal: size.screen, paddingTop: space.md, paddingBottom: space.md, gap: space.sm, backgroundColor: colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, ...floatShadow('sheet') },
   totalRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
   total: { ...text('headlineSm'), fontFamily: text('display').fontFamily, color: colors.ink, fontVariant: ['tabular-nums'] },
