@@ -1,7 +1,7 @@
-// Writes DESIGN.md from src/tokens.ts and src/components/icon.tsx, so the design spec and
+// Writes docs/DESIGN.md from src/tokens.ts and src/components/icon.tsx, so the design spec and
 // the app can never drift apart. Contrast ratios are computed here (WCAG 2.x), not typed.
-// Usage: npx tsx scripts/design-doc.ts          (rewrite DESIGN.md)
-//        npx tsx scripts/design-doc.ts --check  (fail if DESIGN.md is out of date — used in CI)
+// Usage: npx tsx scripts/design-doc.ts          (rewrite docs/DESIGN.md)
+//        npx tsx scripts/design-doc.ts --check  (fail if docs/DESIGN.md is out of date — used in CI)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { brand, bulle, elevation, fontFiles, motion, palette, pricePalette, radius, size, space, typeScale, verdictBand } from '../src/tokens';
@@ -130,16 +130,16 @@ French for structure and facts, Darija (Latin letters) for voice: « Ghali / Rkh
 One 8-point zellige star tile, monochrome, ~6 % opacity, only on empty states. Never behind prices, no lanterns, no fake calligraphy.
 `;
 
-const path = join(root, 'DESIGN.md');
+const path = join(root, 'docs', 'DESIGN.md');
 if (process.argv.includes('--check')) {
   let current = '';
   try { current = readFileSync(path, 'utf8'); } catch {}
   if (current !== md) {
-    console.error('DESIGN.md is out of date: run `npm run design:doc` and commit it.');
+    console.error('docs/DESIGN.md is out of date: run `npm run design:doc` and commit it.');
     process.exit(1);
   }
-  console.log('DESIGN.md is up to date');
+  console.log('docs/DESIGN.md is up to date');
 } else {
   writeFileSync(path, md);
-  console.log('DESIGN.md written');
+  console.log('docs/DESIGN.md written');
 }

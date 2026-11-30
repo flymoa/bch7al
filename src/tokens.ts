@@ -1,7 +1,7 @@
 // bch7al? v4 « Majorelle Nuit » — the ONE source of truth for the design.
 // Colours, type, spacing, radii, elevation and motion all live here. Screens never use a
 // hex value or a raw number for padding / radius / font size: they read these tokens.
-// `npm run design:doc` regenerates DESIGN.md from this file, so the spec and the app
+// `npm run design:doc` regenerates docs/DESIGN.md from this file, so the spec and the app
 // can never drift apart. Plain data only: safe to import from Node scripts.
 
 // ---------------------------------------------------------------- colour

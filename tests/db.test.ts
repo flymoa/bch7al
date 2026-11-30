@@ -1,5 +1,5 @@
 // Runs the real database code against an in-memory SQLite in Node.
-// Usage: npx tsx scripts/test-db.ts
+// Usage: npx tsx tests/db.test.ts
 import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import * as D from '../src/db';

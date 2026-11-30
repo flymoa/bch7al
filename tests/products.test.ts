@@ -1,5 +1,5 @@
 // v4 « Majorelle Nuit »: aliases, promo flag, pack sizes, name matching, price effect.
-// Usage: npx tsx scripts/test-v4.ts
+// Usage: npx tsx tests/products.test.ts
 import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import * as D from '../src/db';

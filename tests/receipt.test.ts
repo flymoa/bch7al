@@ -1,4 +1,4 @@
-// Usage: npx tsx scripts/test-receipt.ts
+// Usage: npx tsx tests/receipt.test.ts
 import assert from 'node:assert/strict';
 import { parseReceipt, toRows, type OcrLine } from '../src/receipt';
 

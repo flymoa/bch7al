@@ -1,5 +1,5 @@
 // Usual price (last 3 purchases), ticket verdicts, backup of list + budget, migration resume.
-// Usage: npx tsx scripts/test-fixes.ts
+// Usage: npx tsx tests/pricing.test.ts
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import * as D from '../src/db';

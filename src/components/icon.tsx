@@ -69,7 +69,7 @@ import type { ComponentType } from 'react';
 import { colors } from '@/theme';
 import { size as sizes } from '@/tokens';
 
-/** One name per app concept (see DESIGN.md → Icons). */
+/** One name per app concept (see docs/DESIGN.md → Icons). */
 const ICONS = {
   // navigation
   home: HouseSimpleIcon,

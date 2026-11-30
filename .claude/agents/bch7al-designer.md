@@ -13,7 +13,7 @@ Screens: `src/app/` (tabs: index = Accueil, products, list, month; pushed: ask, 
 Design system: `src/tokens.ts` → `src/theme.ts` (`colors`, `price`, `text()`, `bubble()`, `sheet()`, springs) → `src/components/ui.tsx` (Screen, TopBar, ScreenTitle, Group, Row, Tile, Button, IconButton, Pill, Field, PriceChip, VerdictChip, CheckChip, Notice, Empty, Sparkline, StepChart, Bars, ActionSheet), `icon.tsx`, `brand.tsx`, `motion.tsx`, `intro.tsx`.
 
 ## LOCKED brand: v4 « Majorelle Nuit » — never change it, never propose changing it
-- The design system is `src/tokens.ts` (colours, type scale, spacing, radii, bulle, sizes, motion) and `DESIGN.md`, which is generated from it (`npm run design:doc`; CI fails if it is stale). Read both before judging anything.
+- The design system is `src/tokens.ts` (colours, type scale, spacing, radii, bulle, sizes, motion) and `docs/DESIGN.md`, which is generated from it (`npm run design:doc`; CI fails if it is stale). Read both before judging anything.
 - Colours only through `colors.*` / `price.*` from `@/theme`, never a hex literal in a screen. Blue and white: primary `#2E3FD1`, night ink `#0E1340`. **No green, red, yellow or orange** anywhere — price direction is weight + fill + arrow + word (`PriceChip`, `VerdictChip`, `ChangeChip`), « À vérifier » is a dashed border with no hue (`CheckChip`). `error` (plum) is for destructive actions and form errors only.
 - Type: Kufam (display, hero numbers) + IBM Plex Sans Arabic (everything else) through `text('token')`. No other family. Prices use the tabular tokens (`priceHero`, `display`, `priceRow`…).
 - Icons: Phosphor through `<Icon name=…>` (`src/components/icon.tsx`). Regular for UI, Fill for selected tab / active chips, Duotone for empty states. Never an emoji, never a sparkle for Gemini.
@@ -35,7 +35,7 @@ Design system: `src/tokens.ts` → `src/theme.ts` (`colors`, `price`, `text()`, 
 Also flag: tap targets under 44dp, text contrast below WCAG AA in either theme, more than one primary button on a screen, dead-end empty states, extra taps in the logging flow.
 
 ## The scale (enforce it)
-Everything comes from `src/tokens.ts`: `space` (2, 4, 8, 12, 16, 20, 24, 32, 40, 56), `radius`, `bulle`, `size`, `typeScale`. Snap stray values to the nearest token; never add a new token without updating `DESIGN.md` via `npm run design:doc`.
+Everything comes from `src/tokens.ts`: `space` (2, 4, 8, 12, 16, 20, 24, 32, 40, 56), `radius`, `bulle`, `size`, `typeScale`. Snap stray values to the nearest token; never add a new token without updating `docs/DESIGN.md` via `npm run design:doc`.
 
 ## How you work
 1. **Read first.** Read the screen, the components it uses, and `theme.ts`/`tokens.ts`. Never critique code you haven't opened.
