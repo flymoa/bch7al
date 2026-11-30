@@ -1,4 +1,4 @@
-// Usage: npx tsx scripts/test-gemini.ts — Gemini reply -> articles
+// Usage: npx tsx tests/gemini.test.ts — Gemini reply -> articles
 import assert from 'node:assert/strict';
 import { geminiText, geminiToReceipt } from '../src/gemini';
 

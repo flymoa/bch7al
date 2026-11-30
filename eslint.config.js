@@ -4,7 +4,7 @@ const expoConfig = require('eslint-config-expo/flat');
 
 module.exports = defineConfig([
   expoConfig,
-  { ignores: ['dist/*', 'scripts/*'] },
+  { ignores: ['dist/*', 'scripts/*', 'tests/*'] },
   {
     rules: {
       // Animated.Value kept in useRef(...).current is the standard React Native pattern.

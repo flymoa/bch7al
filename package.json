@@ -46,7 +46,7 @@
     "typecheck": "tsc --noEmit",
     "build:apk": "eas build -p android --profile preview",
     "lint": "expo lint",
-    "test": "npx tsx scripts/test-db.ts && npx tsx scripts/test-receipt.ts && npx tsx scripts/test-gemini.ts && npx tsx scripts/test-fixes.ts && npx tsx scripts/test-v4.ts",
+    "test": "npx tsx tests/db.test.ts && npx tsx tests/receipt.test.ts && npx tsx tests/gemini.test.ts && npx tsx tests/pricing.test.ts && npx tsx tests/products.test.ts",
     "design:doc": "npx tsx scripts/design-doc.ts"
   },
   "private": true

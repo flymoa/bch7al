@@ -13,7 +13,7 @@ Four tabs and one big **+** (Scanner le ticket / Saisie rapide):
 - **Nouvelle course**: store, date, items (pièce / kg / L / paquet), promo flag; after a scan only « N articles lus · Ticket X DH », dashed notes when something needs a look, « Réessayer » when Gemini fails, « Même produit que … ? » for receipt spellings
 - **Réglages**: backup to a CSV file and restore (promo flags and aliases included), budget, Gemini key, appearance
 
-Design system: `src/tokens.ts` is the single source of truth; `DESIGN.md` is generated from it (`npm run design:doc`).
+Design system: `src/tokens.ts` is the single source of truth; `docs/DESIGN.md` is generated from it (`npm run design:doc`).
 
 ## Install on your phone (simplest: cloud build, no Android Studio)
 1. Install Node.js 20+ on your computer.
