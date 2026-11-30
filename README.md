@@ -30,3 +30,7 @@ Checks: `npx tsc --noEmit`, `npx expo lint`, `npm test` (database, receipt, Gemi
 
 ## Back up regularly
 Data lives only on the phone. Use **Réglages → Sauvegarder mes courses** every few weeks; uninstalling the app deletes its data.
+
+## License
+
+Proprietary — all rights reserved. See [NOTICE.md](NOTICE.md).
