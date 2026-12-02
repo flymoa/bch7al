@@ -8,6 +8,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text
 import type { ScrollViewInstance, TextInputInstance } from 'react-native';
 import { Alert } from '@/alert';
 import { Icon } from '@/components/icon';
+import { DateSheet } from '@/components/calendar';
 import { Pop } from '@/components/motion';
 import { showToast } from '@/components/toast';
 import { Button, CheckChip, Empty, Field, Group, IconButton, Notice, Pill, PriceChip, Screen, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
@@ -67,6 +68,7 @@ export default function TripForm() {
   const [scanRows, setScanRows] = useState<string[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const nameRef = useRef<TextInputInstance>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const formY = useRef(0);
@@ -336,10 +338,13 @@ export default function TripForm() {
             <View style={st.setup}>
               <View style={st.dateRow}>
                 <IconButton icon="back" label="Jour précédent" tone="surface" onPress={() => setDate(addDays(date, -1))} />
-                <View style={st.dateBox}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Choisir la date dans le calendrier" onPress={() => setCalendarOpen(true)} style={({ pressed }) => [st.dateBox, pressed && ui.pressed]}>
                   <Text style={t.name}>{date === today ? "Aujourd'hui" : longDate(date)}</Text>
-                  {date === today ? <Text style={t.meta}>{longDate(date)}</Text> : null}
-                </View>
+                  <View style={st.dateHint}>
+                    <Icon name="month" size={size.iconInline} color={colors.primary} />
+                    <Text style={[t.meta, { color: colors.primary }]}>{date === today ? longDate(date) : 'Changer la date'}</Text>
+                  </View>
+                </Pressable>
                 <IconButton icon="next" label="Jour suivant" tone="surface" disabled={date >= today} onPress={() => setDate(addDays(date, 1))} />
               </View>
               <Text style={t.label}>OÙ AS-TU FAIT TES COURSES ?</Text>
@@ -550,6 +555,7 @@ export default function TripForm() {
           <Button label={saving ? 'Enregistrement…' : editId ? 'Enregistrer les changements' : 'Enregistrer la course'} icon="check" onPress={save} disabled={saving || scanning} />
         </View>
       </KeyboardAvoidingView>
+      <DateSheet visible={calendarOpen} value={date} onClose={() => setCalendarOpen(false)} onPick={setDate} />
     </Screen>
   );
 }
@@ -562,7 +568,8 @@ const st = sheet(() => ({
   summary: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: size.row, paddingHorizontal: space.lg, ...bubble('lg'), backgroundColor: colors.surfaceContainer },
   setup: { gap: space.md, paddingBottom: space.sm },
   dateRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  dateBox: { flex: 1, alignItems: 'center' },
+  dateBox: { flex: 1, alignItems: 'center', minHeight: size.touch, justifyContent: 'center', borderRadius: radius.card },
+  dateHint: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   scanCard: { backgroundColor: colors.primaryContainer, ...bubble('lg'), padding: space.lg, gap: space.sm },
   scanHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },

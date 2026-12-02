@@ -156,3 +156,13 @@ async function main() {
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
+
+// --- calendar helpers
+import { monthGrid, shiftMonth } from '../src/format';
+{
+  const g = monthGrid('2026-11'); // 1 Nov 2026 is a Sunday -> 6 empty cells before it (Monday-first)
+  if (g[0].filter((c) => c === null).length !== 6 || g[0][6] !== '2026-11-01') throw new Error('monthGrid lead');
+  if (g.flat().filter(Boolean).length !== 30 || g.some((w) => w.length !== 7)) throw new Error('monthGrid size');
+  if (shiftMonth('2026-12', 1) !== '2027-01' || shiftMonth('2026-01', -1) !== '2025-12') throw new Error('shiftMonth');
+  console.log('calendar helpers ok');
+}
