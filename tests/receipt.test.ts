@@ -1,6 +1,6 @@
 // Usage: npx tsx tests/receipt.test.ts
 import assert from 'node:assert/strict';
-import { parseReceipt, toRows, type OcrLine } from '../src/receipt';
+import { parseReceipt, stripReceiptItemCode, toRows, type OcrLine } from '../src/receipt';
 
 // Name and price arrive as separate OCR lines on the same row, like a real receipt.
 const L = (text: string, top: number, left = 10): OcrLine => ({ text, top, left, height: 20 });
@@ -328,3 +328,10 @@ let marjaneLines: OcrLine[] = [];
   }
   console.log('Tilt from -5° to +5° reads correctly.');
 }
+
+// Shared code cleanup: preserve actual product sizes and model numbers.
+assert.equal(stripReceiptItemCode('(1)78 SAC NON TISSE 47 X 2'), 'SAC NON TISSE 47 X 2');
+assert.equal(stripReceiptItemCode('(4)2303641 CHAMPIGNON DE PARIS'), 'CHAMPIGNON DE PARIS');
+assert.equal(stripReceiptItemCode('2707827014620 FROMAGE FUME NATURE'), 'FROMAGE FUME NATURE');
+assert.equal(stripReceiptItemCode('7UP 330ML'), '7UP 330ML');
+assert.equal(stripReceiptItemCode('500 G Riz'), '500 G Riz');

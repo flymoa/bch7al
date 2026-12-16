@@ -31,7 +31,7 @@ type Line = {
   suggest?: { name: string; unit: string; avg: number | null };
 };
 type NewLine = Omit<Line, 'id'>;
-type ScanState = { count: number; total: number | null; lines: number; missing: number; unnamed: number; warning?: string; fellBack?: boolean; photo?: Photo; failed?: boolean };
+type ScanState = { count: number; total: number | null; lines: number; missing: number; unnamed: number; warning?: string; fellBack?: boolean; photo?: Photo; failed?: boolean; reviewWarnings?: string[] };
 let nextLineId = 1;
 
 const isMeasured = (unit: string) => unit === 'kg' || unit === 'L';
@@ -278,6 +278,7 @@ export default function TripForm() {
       missing: res.expected !== null && res.expected > units ? res.expected - units : 0,
       unnamed: res.items.filter((i) => i.unnamed).length,
       warning: res.warning,
+      reviewWarnings: res.reviewWarnings,
       fellBack: res.fellBack,
       photo: res.photo,
     });
@@ -415,6 +416,7 @@ export default function TripForm() {
                   <Text style={st.scanText}>{plural(scan.count, 'article lu', 'articles lus')}{scan.total !== null ? ` · Ticket ${dh(scan.total)}` : ''}</Text>
                   {scanRows.length ? <IconButton icon="text" label="Voir le texte lu" onPress={() => Alert.alert('Texte lu sur le ticket', scanRows.join('\n'))} /> : null}
                 </View>
+                {scan.reviewWarnings?.map((warning, index) => <CheckChip key={index} label={warning} />)}
                 {gap > 0.5 ? <CheckChip label={`Les lignes font ${dh(scan.lines)} : vérifie s'il en manque`} /> : null}
                 {scan.missing > 0 ? <CheckChip label={`Le ticket compte ${scan.missing} article${scan.missing > 1 ? 's' : ''} de plus`} /> : null}
                 {scan.unnamed > 0 ? <CheckChip label={`${scan.unnamed} nom${scan.unnamed > 1 ? 's' : ''} à écrire`} /> : null}
