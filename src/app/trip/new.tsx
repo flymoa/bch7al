@@ -203,8 +203,16 @@ export default function TripForm() {
     for (const it of res.items) {
       // Same matching as v3 (exact name), then — as an extra that can never break the scan —
       // a remembered receipt spelling (alias).
-      let existing: ProductRow | null | undefined = it.unnamed ? undefined : byKey.get(productKey(it.name));
-      if (!existing && !it.unnamed) existing = await findProduct(db, it.name).catch(() => null);
+      // Prefer the original spelling or its saved alias, preserving existing price history.
+      // Fall back to the normalized name only if the original is not already known.
+      let existing: ProductRow | null | undefined;
+      if (!it.unnamed) {
+        const names = [...new Set([it.rawName, it.name].filter((n): n is string => !!n))];
+        for (const candidate of names) {
+          existing = byKey.get(productKey(candidate)) ?? await findProduct(db, candidate).catch(() => null);
+          if (existing) break;
+        }
+      }
       let lineName = existing ? existing.name : it.name;
       const otherUnit = !!existing && existing.unit !== it.unit;
       if (otherUnit) {
@@ -220,6 +228,7 @@ export default function TripForm() {
       lines.push({
         name: lineName, otherUnit, unit: existing ? existing.unit : it.unit, qty: it.qty, unitPrice: it.unitPrice,
         last: editId ? null : existing?.avg_price ?? null, known: !!existing, scanned: true, unnamed: it.unnamed,
+        raw: !otherUnit && it.rawName && productKey(it.rawName) !== productKey(lineName) ? it.rawName : undefined,
         suggest: close ? { name: close.name, unit: close.unit, avg: close.avg_price } : undefined,
       });
     }
@@ -297,7 +306,9 @@ export default function TripForm() {
         // Remembering a spelling is a bonus: the trip is already saved if this fails.
         try {
           const p = await findProduct(db, it.name);
-          if (p) await addAlias(db, it.raw, p.id);
+          // A scan must not overwrite an existing alias or cross product units.
+          const knownRaw = await findProduct(db, it.raw);
+          if (p && p.unit === it.unit && !knownRaw) await addAlias(db, it.raw, p.id);
         } catch {}
       }
       showToast(editId ? 'Course modifiée' : `Bsse7a ! Course enregistrée · ${dh(total)}`);

@@ -10,12 +10,14 @@ const URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
 const PROMPT = `Tu lis la photo d'un ticket de caisse marocain (français et/ou arabe). Réponds uniquement avec un objet JSON :
 {"store": string|null, "date": "AAAA-MM-JJ"|null, "total": number|null, "article_count": number|null, "stamp_duty": number|null,
- "items": [{"n": string, "q": number, "k": boolean, "p": number|null, "t": number}]}
-Clés des articles : n = nom, q = quantité (ou poids en kilos), k = true si vendu au poids, p = prix du kilo (seulement si k est true, sinon null), t = montant imprimé de la ligne.
+ "items": [{"n": string, "f": string|null, "q": number, "k": boolean, "p": number|null, "t": number}]}
+Clés des articles : n = nom imprimé, f = nom normalisé en français, q = quantité (ou poids en kilos), k = true si vendu au poids, p = prix du kilo (seulement si k est true, sinon null), t = montant imprimé de la ligne.
 
 Règles :
 - Une entrée par article acheté, dans l'ordre du ticket. Ne saute aucun article et n'en invente aucun.
-- "n" : le nom tel qu'il est imprimé (l'arabe reste en arabe), sans code-barres, sans code TVA, sans prix. Si le nom est illisible ou absent, mets "".
+- "n" : le nom tel qu'il est imprimé (garde l'arabe et les abréviations), sans code-barres, sans code TVA, sans prix. Si le nom est illisible ou absent, mets "".
+- "f" : nom clair en français à partir de "n" et des informations lisibles sur la ligne. Traduis l'arabe et l'anglais, développe les abréviations seulement si leur sens est certain, garde la marque, la variante, le poids ou le volume et le conditionnement imprimés. Exemple : "حليب سنطرال 1 لتر" → "Lait Centrale 1 L".
+- Ne déduis jamais une marque, une variante ou un conditionnement à partir du prix ou d'un code seul. Si l'identité ou la traduction est incertaine, ou si "n" est vide, mets "f" = null ; ne remplace pas un libellé précis par un nom générique.
 - Article au poids : "k" = true, "q" = le poids en kilos, "p" = le prix du kilo. Sinon "k" = false et "p" = null.
 - "2 x 2,50" veut dire q = 2 et t = 5.00 (t = le montant imprimé pour la ligne).
 - Une remise sur un article se retire de son "t".
@@ -39,12 +41,13 @@ const SCHEMA = {
         type: 'object',
         properties: {
           n: { type: 'string' },
+          f: { type: ['string', 'null'] },
           q: { type: 'number' },
           k: { type: 'boolean' },
           p: { type: ['number', 'null'] },
           t: { type: 'number' },
         },
-        required: ['n', 'q', 'k', 'p', 't'],
+        required: ['n', 'f', 'q', 'k', 'p', 't'],
       },
     },
   },
@@ -98,15 +101,19 @@ export function geminiToReceipt(text: string): ReceiptResult {
       if (kg) qty = round(line / unitPrice, 3);
       else if (Number.isInteger(qty)) unitPrice = line / qty;
     }
-    const name = String(raw?.n ?? raw?.name ?? '').replace(/\s+/g, ' ').trim();
+    const printed = String(raw?.n ?? raw?.name ?? '').replace(/\s+/g, ' ').trim();
+    const normalized = typeof raw?.f === 'string' ? raw.f.replace(/\s+/g, ' ').trim() : '';
+    const name = printed ? normalized || printed : '';
     // Gemini sometimes still lists it as an article: take the amount, keep it out of the items.
-    if (STAMP.test(name)) {
+    if (STAMP.test(printed) || STAMP.test(name)) {
       if (stamp === null || stamp <= 0) stamp = round(line ?? unitPrice, 2);
       continue;
     }
-    if (/^(sous[- ]?)?total\b|^t\.?v\.?a\b|^rendu\b|^esp[eè]ces?\b/i.test(name)) continue;
+    const nonProduct = /^(sous[- ]?)?total\b|^t\.?v\.?a\b|^rendu\b|^esp[eè]ces?\b/i;
+    if (nonProduct.test(printed) || nonProduct.test(name)) continue;
     const item: ReceiptItem = { name: name || UNNAMED, qty: kg ? round(qty, 3) : qty, unitPrice: round(unitPrice, 2), unit: kg ? 'kg' : 'pièce' };
     if (!name) item.unnamed = true;
+    if (printed && printed !== name) item.rawName = printed;
     items.push(item);
   }
   const date = typeof data.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.date) ? data.date : null;
@@ -118,7 +125,7 @@ export function geminiToReceipt(text: string): ReceiptResult {
     items,
     total: n(data.total),
     expected: count !== null && count > 0 ? Math.round(count) : null,
-    rows: items.map((i) => `${i.name}  ${i.qty} x ${i.unitPrice.toFixed(2)}`),
+    rows: items.map((i) => `${i.rawName ?? i.name}  ${i.qty} x ${i.unitPrice.toFixed(2)}`),
     stamp: inferStamp(items, n(data.total), stamp),
   };
 }

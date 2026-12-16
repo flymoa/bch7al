@@ -53,4 +53,28 @@ assert.equal(short.items.length, 2);
 assert.equal(short.items[0].unitPrice, 6.5);
 assert.equal(short.items[1].unit, 'kg');
 assert.equal(short.items[1].unitPrice, 8);
+// Smart names: French normalization preserves the original receipt spelling and amounts.
+const smart = geminiToReceipt(JSON.stringify({
+  store: 'Soufi', date: null, total: 40, article_count: null, stamp_duty: null,
+  items: [
+    { n: 'حليب سنطرال 1 لتر', f: 'Lait Centrale 1 L', q: 2, k: false, p: null, t: 16 },
+    { n: 'LS TND 750', f: null, q: 1, k: false, p: null, t: 10 },
+    { n: 'طماطم', f: 'Tomates', q: 0.5, k: true, p: 8, t: 4 },
+    { n: '', f: 'Marque inventée', q: 1, k: false, p: null, t: 10 },
+  ],
+}));
+assert.deepEqual(smart.items.map((i) => [i.name, i.rawName, i.qty, i.unitPrice, i.unit, !!i.unnamed]), [
+  ['Lait Centrale 1 L', 'حليب سنطرال 1 لتر', 2, 8, 'pièce', false],
+  ['LS TND 750', undefined, 1, 10, 'pièce', false],
+  ['Tomates', 'طماطم', 0.5, 8, 'kg', false],
+  ['Article à nommer', undefined, 1, 10, 'pièce', true],
+]);
+assert.equal(smart.rows[0], 'حليب سنطرال 1 لتر  2 x 8.00');
+assert.equal(smart.items.reduce((sum, i) => sum + i.qty * i.unitPrice, 0), 40);
+const filtered = geminiToReceipt(JSON.stringify({ items: [
+  { n: 'TOTAL', f: 'Article', q: 1, k: false, p: null, t: 10 },
+  { n: 'Droits de timbre', f: 'Taxe', q: 1, k: false, p: null, t: 0.2 },
+]}));
+assert.equal(filtered.items.length, 0);
+assert.equal(filtered.stamp, 0.2);
 console.log('gemini: ok');
