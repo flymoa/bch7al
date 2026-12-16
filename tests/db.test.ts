@@ -240,6 +240,36 @@ async function main() {
   await D.saveTrip(old, { store: 'Soufi', date: '2026-11-12', items: [{ name: 'مايفين 180غ', unit: 'pièce', qty: 1, unitPrice: 7.5 }] });
   assert.equal((await D.listProducts(old, 'مايفين'))[0].n, 2, 'new purchase joins the old history');
 
+  // A reviewed French label renames an existing Arabic product without changing its ID or history.
+  const ndb = adapter();
+  await D.onOpen(ndb);
+  const first = await D.saveTrip(ndb, { store: 'Soufi', date: '2026-11-01', items: [
+    { name: 'فطر أسود', unit: 'kg', qty: 1, unitPrice: 20 },
+    { name: 'طماطم', unit: 'kg', qty: 1, unitPrice: 5 },
+    { name: 'Tomates', unit: 'kg', qty: 1, unitPrice: 8 },
+  ] });
+  const mushroom = (await D.findProduct(ndb, 'فطر أسود'))!;
+  const arabicTomato = (await D.findProduct(ndb, 'طماطم'))!;
+  const frenchTomato = (await D.findProduct(ndb, 'Tomates'))!;
+  const translatedTrip = await D.saveTrip(ndb, { store: 'Soufi', date: '2026-11-02', items: [
+    { name: 'Champignons noirs', unit: 'kg', qty: 0.5, unitPrice: 22, normalizeFrom: { id: mushroom.id, name: mushroom.name } },
+    { name: 'Champignons noirs', unit: 'kg', qty: 0.25, unitPrice: 22, normalizeFrom: { id: mushroom.id, name: mushroom.name } },
+    { name: 'Tomates', unit: 'kg', qty: 2, unitPrice: 6, normalizeFrom: { id: arabicTomato.id, name: arabicTomato.name } },
+  ] });
+  assert.equal((await D.findProduct(ndb, 'Champignons noirs'))!.id, mushroom.id);
+  assert.equal((await D.findProduct(ndb, 'فطر أسود'))!.id, mushroom.id);
+  assert.equal((await D.getProduct(ndb, mushroom.id))!.n, 3);
+  assert.equal((await D.getTrip(ndb, first))!.items[0].name, 'Champignons noirs');
+  assert.equal((await D.getTrip(ndb, translatedTrip))!.items[2].product_id, arabicTomato.id);
+  assert.equal((await D.getProduct(ndb, frenchTomato.id))!.n, 1, 'do not merge ambiguous histories');
+  assert.equal((await D.getProduct(ndb, arabicTomato.id))!.n, 2);
+  assert.equal((await D.getTrip(ndb, translatedTrip))!.trip.total, 28.5);
+  assert.equal((await D.counts(ndb)).products, 3);
+  await assert.rejects(D.saveTrip(ndb, { store: 'Soufi', date: '2026-11-03', items: [
+    { name: 'Tomates', unit: 'pièce', qty: 1, unitPrice: 7, normalizeFrom: { id: arabicTomato.id, name: arabicTomato.name } },
+  ] }), /Produit modifié/);
+  assert.equal((await D.counts(ndb)).trips, 2, 'failed normalization rolls back the trip');
+
   console.log('All database checks passed.');
 }
 

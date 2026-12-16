@@ -16,8 +16,9 @@ Clés des articles : n = nom imprimé, f = nom normalisé en français, q = quan
 Règles :
 - Une entrée par article acheté, dans l'ordre du ticket. Ne saute aucun article et n'en invente aucun.
 - "n" : le nom tel qu'il est imprimé (garde l'arabe et les abréviations), sans code-barres, sans code TVA, sans prix. Si le nom est illisible ou absent, mets "".
-- "f" : nom clair en français à partir de "n" et des informations lisibles sur la ligne. Traduis l'arabe et l'anglais, développe les abréviations seulement si leur sens est certain, garde la marque, la variante, le poids ou le volume et le conditionnement imprimés. Exemple : "حليب سنطرال 1 لتر" → "Lait Centrale 1 L".
-- Ne déduis jamais une marque, une variante ou un conditionnement à partir du prix ou d'un code seul. Si l'identité ou la traduction est incertaine, ou si "n" est vide, mets "f" = null ; ne remplace pas un libellé précis par un nom générique.
+- "f" : pour CHAQUE ligne lisible, donne un libellé français écrit en alphabet latin. Traduis la description même si le produit commercial exact est inconnu. Pour une marque ou un mot arabe inconnu, translittère fidèlement en lettres latines sans deviner une marque. Garde les détails, la variante, les abréviations non résolues, le poids, le volume et le conditionnement imprimés ; convertis aussi les chiffres arabes et unités lisibles (غ → g, لتر → L). Exemples : "حليب سنطرال 1 لتر" → "Lait Centrale 1 L", "شعرية صينية 250 غ" → "Vermicelles chinois 250 g", "فطر أسود" → "Champignons noirs".
+- L'incertitude sur une marque ou une variante n'est PAS une raison de laisser le nom en arabe : traduis les mots compris et translittère le reste. N'invente jamais de marque, de variante ou de conditionnement. N'utilise pas le prix pour identifier le produit. Si "n" est vide ou entièrement illisible, mets "f" = null ; si un code seul est lisible, conserve ce code sans inventer sa signification.
+- Avant de répondre, vérifie que chaque article lisible a un "f" sans lettres arabes, sans changer son "n" ni les valeurs numériques. Ne remplace pas un libellé précis par un nom générique.
 - Article au poids : "k" = true, "q" = le poids en kilos, "p" = le prix du kilo. Sinon "k" = false et "p" = null.
 - "2 x 2,50" veut dire q = 2 et t = 5.00 (t = le montant imprimé pour la ligne).
 - Une remise sur un article se retire de son "t".
