@@ -13,7 +13,7 @@ import { Pop } from '@/components/motion';
 import { showToast } from '@/components/toast';
 import { Button, CheckChip, Empty, Field, Group, IconButton, Notice, Pill, PriceChip, Screen, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
 import { addAlias, findProduct, getPref, getTrip, listProducts, listStores, saveTrip, setPref, type ProductRow } from '@/db';
-import { addDays, cleanName, closestName, dh, longDate, money, parseNumber, perUnit, plural, productKey, qty as fmtQty, qtyLabel, todayIso, verdict } from '@/format';
+import { addDays, cleanName, closestName, dh, hasArabicLetters, longDate, money, parseNumber, perUnit, plural, productKey, qty as fmtQty, qtyLabel, todayIso, verdict } from '@/format';
 import { readPhoto, scanAvailable, scanReceipt, type Photo, type ScanResult } from '@/scan';
 import { useSQLiteContext } from '@/sqlite';
 import { bubble, colors, DEFAULT_STORES, floatShadow, price as pc, sheet, text, UNITS, useTheme } from '@/theme';
@@ -25,6 +25,8 @@ type Line = {
   scanned?: boolean; unnamed?: boolean; otherUnit?: boolean; promo?: boolean;
   /** receipt spelling to remember as an alias once saved */
   raw?: string;
+  normalizeFrom?: { id: number; name: string };
+  nameConflict?: boolean;
   /** a known product this receipt spelling looks like */
   suggest?: { name: string; unit: string; avg: number | null };
 };
@@ -55,6 +57,7 @@ export default function TripForm() {
   const stampRef = useRef<TextInputInstance>(null);
   const stampY = useRef(0);
   const [name, setName] = useState('');
+  const [editingScan, setEditingScan] = useState<Line | null>(null);
   const [unit, setUnit] = useState<string>(UNITS[0]);
   const [unitPicked, setUnitPicked] = useState(false);
   const [price, setPrice] = useState('');
@@ -135,20 +138,25 @@ export default function TripForm() {
   };
 
   const resetForm = () => {
-    setName(''); setPrice(''); setQuantity('1'); setSmall(false); setPriceMode('unit'); setUnit(UNITS[0]); setUnitPicked(false); setError('');
+    setEditingScan(null); setName(''); setPrice(''); setQuantity('1'); setSmall(false); setPriceMode('unit'); setUnit(UNITS[0]); setUnitPicked(false); setError('');
   };
 
   const addTyped = () => {
     const clean = cleanName(name);
     if (!productKey(clean)) return setError("Écris le nom de l'article.");
     if (!computed) return setError(measured ? 'Écris le poids et le prix, par exemple 750 g et 6,50.' : 'Écris le prix, par exemple 12,50, et une quantité plus grande que zéro.');
-    upsert({ name: match ? match.name : clean, unit: shownUnit, qty: computed.qty, unitPrice: computed.unitPrice, last: editId || !sameUnit ? null : match?.avg_price ?? null, known: !!match });
+    if (editingScan && productKey(editingScan.name) === productKey(clean) && editingScan.unit === shownUnit) {
+      upsert({ ...editingScan, name: clean, qty: computed.qty, unitPrice: computed.unitPrice }, false);
+    } else {
+      upsert({ name: match ? match.name : clean, unit: shownUnit, qty: computed.qty, unitPrice: computed.unitPrice, last: editId || !sameUnit ? null : match?.avg_price ?? null, known: !!match });
+    }
     resetForm();
     nameRef.current?.focus();
   };
 
   const addSuggestion = (p: ProductRow) => {
     upsert({ name: p.name, unit: p.unit, qty: 1, unitPrice: p.last_price ?? 0, last: editId ? null : p.avg_price, known: true });
+    setEditingScan(null);
     setName('');
     setError('');
     nameRef.current?.focus();
@@ -167,6 +175,7 @@ export default function TripForm() {
   const editLine = (it: Line) => {
     scrollRef.current?.scrollTo({ y: Math.max(0, formY.current - space.md), animated: true });
     nameRef.current?.focus();
+    setEditingScan(it.scanned ? it : null);
     setName(it.unnamed ? '' : it.name);
     setUnit(it.unit);
     setUnitPicked(true);
@@ -206,11 +215,12 @@ export default function TripForm() {
       // Prefer the original spelling or its saved alias, preserving existing price history.
       // Fall back to the normalized name only if the original is not already known.
       let existing: ProductRow | null | undefined;
+      let matchedRaw = false;
       if (!it.unnamed) {
         const names = [...new Set([it.rawName, it.name].filter((n): n is string => !!n))];
         for (const candidate of names) {
           existing = byKey.get(productKey(candidate)) ?? await findProduct(db, candidate).catch(() => null);
-          if (existing) break;
+          if (existing) { matchedRaw = candidate === it.rawName; break; }
         }
       }
       let lineName = existing ? existing.name : it.name;
@@ -218,6 +228,17 @@ export default function TripForm() {
       if (otherUnit) {
         lineName = `${existing!.name} (${it.unit})`;
         existing = byKey.get(productKey(lineName));
+      }
+      // A known Arabic spelling must not override a valid French translation.
+      // Keep the identity for price comparison and rename only after the user saves.
+      let normalizeFrom: Line['normalizeFrom'];
+      let nameConflict = false;
+      if (existing && matchedRaw && !otherUnit && hasArabicLetters(existing.name)
+          && !hasArabicLetters(it.name) && productKey(it.name)) {
+        normalizeFrom = { id: existing.id, name: existing.name };
+        lineName = it.name;
+        const target = byKey.get(productKey(lineName)) ?? await findProduct(db, lineName).catch(() => null);
+        nameConflict = !!target && target.id !== existing.id;
       }
       let close: ProductRow | null = null;
       try {
@@ -229,6 +250,7 @@ export default function TripForm() {
         name: lineName, otherUnit, unit: existing ? existing.unit : it.unit, qty: it.qty, unitPrice: it.unitPrice,
         last: editId ? null : existing?.avg_price ?? null, known: !!existing, scanned: true, unnamed: it.unnamed,
         raw: !otherUnit && it.rawName && productKey(it.rawName) !== productKey(lineName) ? it.rawName : undefined,
+        normalizeFrom, nameConflict,
         suggest: close ? { name: close.name, unit: close.unit, avg: close.avg_price } : undefined,
       });
     }
@@ -300,9 +322,9 @@ export default function TripForm() {
     setSaving(true);
     try {
       await setPref(db, 'lastStore', cleanName(store));
-      await saveTrip(db, { id: editId, store, date, stamp, items: items.map((it) => ({ name: it.name, unit: it.unit, qty: it.qty, unitPrice: it.unitPrice, promo: it.promo })) });
+      await saveTrip(db, { id: editId, store, date, stamp, items: items.map((it) => ({ name: it.name, unit: it.unit, qty: it.qty, unitPrice: it.unitPrice, promo: it.promo, normalizeFrom: it.normalizeFrom })) });
       for (const it of items) {
-        if (!it.raw) continue;
+        if (!it.raw || it.normalizeFrom) continue; // the transactional rename already preserves the original alias
         // Remembering a spelling is a bonus: the trip is already saved if this fails.
         try {
           const p = await findProduct(db, it.name);
@@ -322,6 +344,7 @@ export default function TripForm() {
 
   const today = todayIso();
   const gap = scan && scan.total !== null && !scan.failed ? Math.abs(scan.total - scan.lines) : 0;
+  const untranslated = items.filter((it) => it.scanned && hasArabicLetters(it.name)).length;
 
   return (
     <Screen>
@@ -395,6 +418,7 @@ export default function TripForm() {
                 {gap > 0.5 ? <CheckChip label={`Les lignes font ${dh(scan.lines)} : vérifie s'il en manque`} /> : null}
                 {scan.missing > 0 ? <CheckChip label={`Le ticket compte ${scan.missing} article${scan.missing > 1 ? 's' : ''} de plus`} /> : null}
                 {scan.unnamed > 0 ? <CheckChip label={`${scan.unnamed} nom${scan.unnamed > 1 ? 's' : ''} à écrire`} /> : null}
+                {untranslated > 0 ? <CheckChip label={`${untranslated} traduction${untranslated > 1 ? 's' : ''} à vérifier`} /> : null}
                 {scan.fellBack && scan.warning ? (
                   <View style={st.fallback}>
                     <Text style={[t.meta, ui.flex]}>{scan.warning}</Text>
@@ -504,10 +528,13 @@ export default function TripForm() {
                           {v ? <VerdictChip v={v} /> : null}
                         </View>
                       </View>
-                      {dup || it.unnamed ? (
+                      {it.normalizeFrom ? <Text style={t.meta}>Nom précédent : {it.normalizeFrom.name}</Text> : null}
+                      {dup || it.unnamed || (it.scanned && hasArabicLetters(it.name)) || it.nameConflict ? (
                         <View style={st.wrap}>
                           {dup ? <CheckChip label="Doublon ?" /> : null}
                           {it.unnamed ? <CheckChip label="Nom à écrire" /> : null}
+                          {it.scanned && hasArabicLetters(it.name) ? <CheckChip label="Traduction à vérifier" /> : null}
+                          {it.nameConflict ? <CheckChip label="Nom déjà utilisé : historique conservé à part" /> : null}
                         </View>
                       ) : null}
                       {it.suggest ? (

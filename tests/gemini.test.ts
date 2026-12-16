@@ -1,6 +1,7 @@
 // Usage: npx tsx tests/gemini.test.ts — Gemini reply -> articles
 import assert from 'node:assert/strict';
 import { geminiText, geminiToReceipt } from '../src/gemini';
+import { hasArabicLetters } from '../src/format';
 
 const reply = (text: string) => ({ status: 'completed', steps: [{ type: 'thought' }, { type: 'model_output', content: [{ type: 'text', text }] }] });
 
@@ -77,4 +78,15 @@ const filtered = geminiToReceipt(JSON.stringify({ items: [
 ]}));
 assert.equal(filtered.items.length, 0);
 assert.equal(filtered.stamp, 0.2);
+const partial = geminiToReceipt(JSON.stringify({ items: [
+  { n: 'كريم كاسطرو 1 لتر', f: 'Crème Kastro 1 L', q: 1, k: false, p: null, t: 28 },
+  { n: 'شعرية صينية 250 غ', f: 'Vermicelles chinois 250 g', q: 2, k: false, p: null, t: 18 },
+  { n: 'منتج غير واضح', f: null, q: 1, k: false, p: null, t: 5 },
+  { n: 'فطر أسود', f: 'Champignons أسود', q: 0.5, k: true, p: 8, t: 4 },
+]}));
+assert.deepEqual(partial.items.map((i) => hasArabicLetters(i.name)), [false, false, true, true]);
+assert.equal(partial.items[0].rawName, 'كريم كاسطرو 1 لتر');
+assert.equal(partial.items[1].unitPrice, 9);
+assert.equal(hasArabicLetters('Lait ١ لتر'), true);
+assert.equal(hasArabicLetters('Lait ١ L'), false);
 console.log('gemini: ok');

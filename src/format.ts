@@ -49,6 +49,11 @@ export function productKey(name: string): string {
     .trim();
 }
 
+/** Arabic letters, not Arabic-Indic digits or punctuation, need name review. */
+export function hasArabicLetters(name: string): boolean {
+  return /[\u0620-\u063F\u0641-\u064A\u066E-\u066F\u0671-\u06D3\u06FA-\u06FC\u0750-\u077F\u08A0-\u08C9]/u.test(name);
+}
+
 export function cleanName(name: string): string {
   return name.replace(/\s+/g, ' ').trim();
 }

@@ -1,7 +1,7 @@
 // All database access lives here. Only type imports from expo-sqlite, so the
 // logic can be exercised in Node with any object exposing the same methods.
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { cleanName, productKey, parseCsv, parseNumber, toCsv, verdict, type Verdict } from './format';
+import { cleanName, hasArabicLetters, productKey, parseCsv, parseNumber, toCsv, verdict, type Verdict } from './format';
 
 export type Db = SQLiteDatabase;
 
@@ -11,7 +11,10 @@ export type ItemRow = { id: number; product_id: number; name: string; unit: stri
 export type ProductRow = { id: number; name: string; unit: string; n: number; last_price: number | null; prev_price: number | null; avg_price: number | null };
 export type HistoryRow = { date: string; store: string; unit_price: number; qty: number; promo: number };
 export type MonthSummary = { trips: number; total: number; items: number };
-export type NewItem = { name: string; unit: string; qty: number; unitPrice: number; /** bought on promotion: kept out of the usual price */ promo?: boolean };
+export type NewItem = { name: string; unit: string; qty: number; unitPrice: number; /** bought on promotion: kept out of the usual price */ promo?: boolean;
+  /** Reviewed French spelling of a known Arabic product; never merge it automatically. */
+  normalizeFrom?: { id: number; name: string };
+};
 /** stamp: droit de timbre paid in cash — a tax on the trip, never a product. */
 export type NewTrip = { id?: number; store: string; date: string; items: NewItem[]; stamp?: number };
 
@@ -406,6 +409,29 @@ function stampOf(trip: NewTrip): number {
   return Math.round(((trip.stamp ?? 0) + lines) * 100) / 100;
 }
 
+/** Called inside saveTrip's transaction. Preserve the product ID, units and all prices.
+ * On a naming collision keep the old product; never merge histories based on AI output.
+ */
+async function scannedProductId(db: Db, it: NewItem): Promise<number> {
+  const from = it.normalizeFrom;
+  if (!from) return productId(db, it.name, it.unit);
+  const original = await db.getFirstAsync<{ id: number; name: string; key: string; unit: string }>('SELECT id, name, key, unit FROM products WHERE id = ?', [from.id]);
+  const oldKey = productKey(from.name);
+  const newKey = productKey(it.name);
+  if (!original || original.unit !== it.unit) throw new Error('Produit modifié : vérifie le ticket.');
+  const oldAlias = await db.getFirstAsync<{ product_id: number }>('SELECT product_id FROM aliases WHERE key = ?', [oldKey]);
+  if (original.key !== oldKey && oldAlias?.product_id !== original.id) throw new Error('Produit modifié : vérifie le ticket.');
+  // A repeated line may already have renamed this product earlier in the same save.
+  if (!hasArabicLetters(original.name) || hasArabicLetters(it.name) || !newKey || original.key === newKey) return original.id;
+  const other = await findProduct(db, it.name);
+  if (other && other.id !== original.id) return original.id;
+  // The new key may already be this product's alias; promote it to the canonical key.
+  await db.runAsync('DELETE FROM aliases WHERE key = ? AND product_id = ?', [newKey, original.id]);
+  await db.runAsync('UPDATE products SET name = ?, key = ? WHERE id = ?', [cleanName(it.name), newKey, original.id]);
+  await db.runAsync('INSERT OR IGNORE INTO aliases (key, product_id) VALUES (?, ?)', [original.key, original.id]);
+  return original.id;
+}
+
 async function writeTrip(db: Db, trip: NewTrip): Promise<number> {
   const sid = await storeId(db, trip.store);
   let id = trip.id;
@@ -418,7 +444,7 @@ async function writeTrip(db: Db, trip: NewTrip): Promise<number> {
   }
   for (const it of trip.items) {
     if (STAMP_NAME.test(it.name)) continue;
-    const pid = await productId(db, it.name, it.unit);
+    const pid = await scannedProductId(db, it);
     await db.runAsync('INSERT INTO items (trip_id, product_id, qty, unit_price, promo) VALUES (?, ?, ?, ?, ?)', [id, pid, it.qty, it.unitPrice, it.promo ? 1 : 0]);
   }
   await dropUnusedProducts(db);
