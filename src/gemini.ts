@@ -184,54 +184,88 @@ async function call(body: object, apiKey: string, ms: number): Promise<any> {
   }
 }
 
-/**
- * Runs one request, moving to the next model when one is not open to this key (404),
- * is out of free quota (429) or is overloaded (5xx). Returns the reply and the model used.
- */
-async function ask(build: (model: string) => object, apiKey: string, preferred: string | null | undefined, ms: number): Promise<{ json: any; model: string }> {
-  const models = [...new Set([preferred, ...GEMINI_MODELS].filter(Boolean) as string[])];
-  let last: unknown;
-  for (const model of models) {
+// Limit the whole online scan, not each model independently.
+export const SCAN_BUDGET_MS = 65000;
+const ATTEMPT_MS = 25000;
+const supportedModels = (preferred?: string | null) =>
+  [...new Set([...(preferred && GEMINI_MODELS.includes(preferred) ? [preferred] : []), ...GEMINI_MODELS])];
+
+function canSwitch(e: unknown): boolean {
+  if (e instanceof GeminiError) return [400, 403, 404, 408, 429].includes(e.status) || e.status >= 500;
+  return e instanceof Error && (e.name === 'AbortError' || /network|fetch|timeout/i.test(e.message));
+}
+function fatalRequest(e: unknown): boolean {
+  return e instanceof GeminiError && (e.status === 401 || /api.key.*(?:invalid|not valid|expired|missing)/i.test(e.message));
+}
+function remaining(deadline: number): number { return Math.min(ATTEMPT_MS, deadline - Date.now()); }
+
+/** Checks the configured key without making any image request. */
+export async function geminiCheck(apiKey: string): Promise<string> {
+  const deadline = Date.now() + 35000;
+  let last: unknown = new Error('Gemini indisponible.');
+  for (const model of supportedModels()) {
+    const ms = remaining(deadline);
+    if (ms <= 0) break;
     try {
-      return { json: await call(build(model), apiKey, ms), model };
+      await call({ model, input: 'Réponds seulement : ok', store: false }, apiKey, Math.min(ms, 12000));
+      return model;
     } catch (e) {
       last = e;
-      const status = e instanceof GeminiError ? e.status : 0;
-      if (status === 404 || status === 429 || status >= 500) continue;
-      throw e;
+      if (fatalRequest(e) || !canSwitch(e)) throw e;
     }
   }
   throw last;
 }
 
-/** Checks a key with a tiny text question. Returns the model that answered. */
-export async function geminiCheck(apiKey: string): Promise<string> {
-  const { model } = await ask((m) => ({ model: m, input: 'Réponds seulement : ok', store: false }), apiKey, null, 20000);
-  return model;
-}
+// Request-format compatibility is remembered separately for each model.
+const modesByModel = new Map<string, number>();
+type ModelReceipt = ReceiptResult & { model: string };
+const namedCount = (res: ReceiptResult) => res.items.filter(i => !i.unnamed).length;
 
-let goodMode = 0;
-
-/** Sends one receipt photo to Gemini and returns its articles. */
-export async function geminiRead(base64: string, mime: string, apiKey: string, preferred?: string | null): Promise<ReceiptResult & { model: string }> {
+/** Gemini-only extraction. Try another supported model when the API fails or
+ * the result contains no readable names. Never combine items from different scans.
+ */
+export async function geminiRead(base64: string, mime: string, apiKey: string, preferred?: string | null): Promise<ModelReceipt> {
   const input = [{ type: 'text', text: PROMPT }, { type: 'image', data: base64, mime_type: mime }];
-  // Reading a receipt is copying, not reasoning: least thinking first, then the older
-  // setting, then the plain request. The mode that worked is remembered (no repeat 400).
+  const deadline = Date.now() + SCAN_BUDGET_MS;
   const modes: ((model: string) => object)[] = [
     (model) => ({ model, input, store: false, response_format: { type: 'text', mime_type: 'application/json', schema: SCHEMA }, generation_config: { thinking_level: 'minimal' } }),
     (model) => ({ model, input, store: false, response_format: { type: 'text', mime_type: 'application/json', schema: SCHEMA }, generation_config: { thinking_level: 'low' } }),
-    (model) => ({ model, input }),
+    (model) => ({ model, input, store: false }),
   ];
-  let out: { json: any; model: string } | undefined;
-  for (let i = goodMode; i < modes.length; i++) {
-    try {
-      out = await ask(modes[i], apiKey, preferred, 40000);
-      goodMode = i;
+  let last: unknown = new Error('Gemini n’a pas pu lire le ticket.');
+  let best: ModelReceipt | undefined;
+  for (const model of supportedModels(preferred)) {
+    for (let i = modesByModel.get(model) ?? 0; i < modes.length; i++) {
+      const ms = remaining(deadline);
+      if (ms <= 0) break;
+      let json: any;
+      try {
+        json = await call(modes[i](model), apiKey, ms);
+        modesByModel.set(model, i);
+      } catch (e) {
+        last = e;
+        if (fatalRequest(e)) throw e;
+        // Try a compatible request format only for rejected options, not bad images/keys.
+        if (e instanceof GeminiError && e.status === 400 && !/api key|image/i.test(e.message) && i + 1 < modes.length) continue;
+        if (!canSwitch(e)) throw e;
+        break;
+      }
+      let result: ModelReceipt;
+      try {
+        result = { ...geminiToReceipt(geminiText(json)), model };
+      } catch (e) {
+        last = e;
+        break; // malformed or incomplete response: try the next model
+      }
+      const named = namedCount(result);
+      if (named > 0 && (!best || named > namedCount(best))) best = result;
+      // Accept normal results immediately. A genuinely unnamed line can remain for review.
+      if (named > 0 && named * 2 >= result.items.length) return result;
+      last = new Error('Gemini n’a pas reconnu suffisamment de noms. Réessaie avec une photo nette.');
       break;
-    } catch (e) {
-      if (i === modes.length - 1 || !(e instanceof GeminiError) || e.status !== 400 || /api key|image/i.test(e.message)) throw e;
     }
   }
-  if (!out) throw new Error('Gemini a échoué.');
-  return { ...geminiToReceipt(geminiText(out.json)), model: out.model };
+  if (best) return best;
+  throw last;
 }

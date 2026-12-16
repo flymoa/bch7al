@@ -57,7 +57,7 @@ export default function Settings() {
     if (!k) {
       await savePref(db, 'geminiKey', '');
       setVisionSaved(false);
-      setVisionMsg('Clé retirée : les tickets sont lus sur le téléphone.');
+      setVisionMsg('Clé retirée : le scan est désactivé. La saisie manuelle reste disponible.');
       return;
     }
     setBusy(true);
@@ -198,7 +198,7 @@ export default function Settings() {
         </Section>
 
         <Section icon="scan" title="Lecture des tickets (Gemini)">
-          <Text style={t.body}>Lis tes tickets en ligne avec Gemini : arabe, photos penchées. Gratuit.</Text>
+          <Text style={t.body}>Lis tes tickets en arabe et en français avec Gemini. Connexion et clé API nécessaires ; selon les quotas de ton projet.</Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Comment obtenir une clé Gemini"
@@ -212,7 +212,7 @@ export default function Settings() {
           {helpOpen ? (
             <View style={st.help}>
               <Text style={t.meta}>1. Ouvre aistudio.google.com → « Get API key » → « Create API key ». Colle la clé ci-dessous.</Text>
-              <Text style={t.meta}>2. Sans clé ou sans internet, le téléphone lit le ticket lui-même. Si la limite gratuite du jour est atteinte, l'app passe au modèle suivant, puis au téléphone.</Text>
+              <Text style={t.meta}>2. Si un modèle est indisponible ou limité, l’app essaie un autre modèle Gemini autorisé. Sans clé, connexion ou quota disponible, réessaie ou saisis le ticket à la main.</Text>
               <Text style={t.meta}>3. Avec la formule gratuite, Google peut utiliser les photos envoyées pour améliorer ses services.</Text>
             </View>
           ) : null}

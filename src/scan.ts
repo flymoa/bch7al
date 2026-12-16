@@ -1,15 +1,12 @@
-// Android: take a photo of the receipt (or pick one) and read it.
-// With a Gemini key (free, from Google AI Studio): read online (French + Arabic, most accurate).
-// Without one, or offline: read on the phone (French only).
-import { recognizeText } from '@infinitered/react-native-mlkit-text-recognition';
+// Android: photograph or pick a receipt. Recognition is Gemini-only.
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import { parseReceipt, toRows, type OcrLine, type ReceiptResult } from './receipt';
+import type { ReceiptResult } from './receipt';
 import { geminiRead } from './gemini';
 
 export const scanAvailable = true;
 
-export type ScanResult = ReceiptResult & { engine: 'gemini' | 'phone'; warning?: string; model?: string; /** the photo, kept so a failed Gemini read can be retried */ photo?: Photo; /** Gemini was asked but the phone read it instead */ fellBack?: boolean };
+export type ScanResult = ReceiptResult & { engine: 'gemini'; warning?: string; model?: string; /** retained even when Gemini fails, to retry without taking another picture */ photo?: Photo };
 
 export type Photo = { uri: string; base64?: string | null; mimeType?: string | null };
 
@@ -33,47 +30,33 @@ export async function scanReceipt(source: 'camera' | 'gallery' | 'photo', gemini
   return readPhoto(picked.assets[0], geminiKey, geminiModel);
 }
 
-/** Reads one receipt photo: Gemini when a key is set, otherwise (or on failure) on the phone. */
+/** Return a real failure, not fake OCR results; keep the image for Retry. */
 export async function readPhoto(asset: Photo, geminiKey?: string | null, geminiModel?: string | null): Promise<ScanResult> {
-
-  let warning: string | undefined;
-  if (geminiKey) {
-    try {
-      // Full-size camera photos are 5-10 MB once encoded: on mobile data the upload hit the
-      // 60 s timeout and the app fell back to the phone reader. 1600 px is plenty to read a ticket.
-      const small = await shrink(asset.uri);
-      const res = await geminiRead(small, 'image/jpeg', geminiKey, geminiModel);
-      if (res.items.length > 0) {
-        const unnamed = res.items.filter((item) => item.unnamed).length;
-        return { ...res, engine: 'gemini', photo: asset,
-          ...(unnamed > 0 ? { warning: "Gemini n'a pas lu certains noms. Tu peux réessayer avec la même photo." } : {}) };
-      }
-      warning = "Gemini n'a trouvé aucun article. Ticket lu sur le téléphone.";
-    } catch (e) {
-      const msg = String((e as Error).message ?? e);
-      const status = (e as { status?: number }).status;
-      warning = status === 429
-        ? "Limite gratuite de Gemini atteinte pour l'instant : ticket lu sur le téléphone (sans les noms en arabe). Réessaie dans une minute."
-        : /abort/i.test(msg) || (e as Error).name === 'AbortError'
-        ? 'Gemini a mis trop de temps à répondre : ticket lu sur le téléphone (sans les noms en arabe). Réessaie.'
-        : /network|fetch|timeout/i.test(msg)
-        ? 'Connexion impossible : ticket lu sur le téléphone (sans les noms en arabe).'
-        : `Lecture Gemini impossible (${msg}). Lecture sur le téléphone : noms arabes non fiables.`;
-    }
+  const failed = (warning: string): ScanResult => ({
+    store: null, date: null, items: [], total: null, expected: null, rows: [], stamp: null,
+    engine: 'gemini', photo: asset, warning,
+  });
+  if (!geminiKey?.trim()) return failed('Configure ta clé Gemini dans les réglages pour scanner un ticket.');
+  try {
+    const small = await shrink(asset.uri);
+    const res = await geminiRead(small, 'image/jpeg', geminiKey, geminiModel);
+    const unnamed = res.items.filter(item => item.unnamed).length;
+    return { ...res, engine: 'gemini', photo: asset,
+      ...(unnamed > 0 ? { warning: 'Certains noms sont illisibles. Vérifie-les ou réessaie.' } : {}) };
+  } catch (e) {
+    const msg = String((e as Error).message ?? e);
+    const status = (e as { status?: number }).status;
+    const warning = status === 429
+      ? 'Quota Gemini atteint. Réessaie plus tard ou saisis le ticket à la main.'
+      : status === 403
+      ? 'Accès Gemini refusé. Vérifie la clé et les quotas dans Google AI Studio.'
+      : /abort/i.test(msg) || (e as Error).name === 'AbortError'
+      ? 'Gemini a mis trop de temps à répondre. Réessaie.'
+      : /network|fetch|timeout/i.test(msg)
+      ? 'Connexion impossible. Vérifie internet et réessaie.'
+      : `Lecture Gemini impossible : ${msg}`;
+    return failed(warning);
   }
-
-  if (!geminiKey) warning = 'Gemini non configuré : lecture sur le téléphone, noms arabes non fiables.';
-  const result = await recognizeText(asset.uri);
-  const lines: OcrLine[] = [];
-  for (const block of result?.blocks ?? []) {
-    for (const line of block.lines ?? []) {
-      const f = line.frame;
-      lines.push({ text: line.text ?? '', top: f?.top ?? 0, left: f?.left ?? 0, height: f ? Math.max(1, f.bottom - f.top) : 20, width: f ? Math.max(1, f.right - f.left) : undefined });
-    }
-  }
-  const fellBack = !!geminiKey;
-  if (lines.length === 0) return { store: null, date: null, items: [], total: null, expected: null, rows: [], stamp: null, engine: 'phone', warning, photo: asset, fellBack };
-  return { ...parseReceipt(toRows(lines)), engine: 'phone', warning, photo: asset, fellBack };
 }
 
 /** Width 1400 px, JPEG 0.65: about 250-400 KB instead of several MB. */
