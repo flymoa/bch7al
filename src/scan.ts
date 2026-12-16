@@ -43,7 +43,11 @@ export async function readPhoto(asset: Photo, geminiKey?: string | null, geminiM
       // 60 s timeout and the app fell back to the phone reader. 1600 px is plenty to read a ticket.
       const small = await shrink(asset.uri);
       const res = await geminiRead(small, 'image/jpeg', geminiKey, geminiModel);
-      if (res.items.length > 0) return { ...res, engine: 'gemini', photo: asset };
+      if (res.items.length > 0) {
+        const unnamed = res.items.filter((item) => item.unnamed).length;
+        return { ...res, engine: 'gemini', photo: asset,
+          ...(unnamed > 0 ? { warning: "Gemini n'a pas lu certains noms. Tu peux réessayer avec la même photo." } : {}) };
+      }
       warning = "Gemini n'a trouvé aucun article. Ticket lu sur le téléphone.";
     } catch (e) {
       const msg = String((e as Error).message ?? e);
@@ -52,12 +56,13 @@ export async function readPhoto(asset: Photo, geminiKey?: string | null, geminiM
         ? "Limite gratuite de Gemini atteinte pour l'instant : ticket lu sur le téléphone (sans les noms en arabe). Réessaie dans une minute."
         : /abort/i.test(msg) || (e as Error).name === 'AbortError'
         ? 'Gemini a mis trop de temps à répondre : ticket lu sur le téléphone (sans les noms en arabe). Réessaie.'
-        : !status || /network|fetch|timeout/i.test(msg)
-        ? 'Pas de connexion : ticket lu sur le téléphone (sans les noms en arabe).'
-        : `Gemini a refusé la lecture (${msg}). Ticket lu sur le téléphone.`;
+        : /network|fetch|timeout/i.test(msg)
+        ? 'Connexion impossible : ticket lu sur le téléphone (sans les noms en arabe).'
+        : `Lecture Gemini impossible (${msg}). Lecture sur le téléphone : noms arabes non fiables.`;
     }
   }
 
+  if (!geminiKey) warning = 'Gemini non configuré : lecture sur le téléphone, noms arabes non fiables.';
   const result = await recognizeText(asset.uri);
   const lines: OcrLine[] = [];
   for (const block of result?.blocks ?? []) {

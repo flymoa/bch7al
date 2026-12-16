@@ -217,4 +217,19 @@ const unmatched = fixture('Carrefour Market', '2026-12-02', 10, 1, null, [
 ]);
 assert.equal(unmatched.reviewWarnings?.length, 1);
 assert.equal(unmatched.items[0].unitPrice, 12);
+// Regression: a positive Arabic item must not disappear if Gemini mis-signs q or p.
+const positiveArabic = fixture('Soufi', '2026-11-12', 28.8, 3, null, [
+  { n: 'شعرية صنية 250 غ', f: 'Vermicelles chinois 250 g', q: -2, k: false, p: null, t: 18 },
+  { n: 'فطر اسود عبار', f: null, q: 0.045, k: true, p: -240, t: 10.8 },
+]);
+assert.equal(positiveArabic.items.length, 2);
+assert.equal(positiveArabic.items[0].name, 'Vermicelles chinois 250 g');
+assert.equal(positiveArabic.items[1].name, 'فطر اسود عبار');
+assert.equal(positiveArabic.reviewWarnings, undefined);
+reconciles(positiveArabic, 28.8);
+const alternativeName = geminiToReceipt(JSON.stringify({items: [
+  { n: '', name: 'كريم فريش', f: 'Crème fraîche', q: 1, k: false, p: null, t: 10 },
+]}));
+assert.equal(alternativeName.items[0].name, 'Crème fraîche');
+assert.equal(alternativeName.items[0].rawName, 'كريم فريش');
 console.log('gemini: ok');
