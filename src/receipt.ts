@@ -4,6 +4,8 @@ import { DEFAULT_STORES } from './theme-constants';
 export type OcrLine = { text: string; top: number; left: number; height: number; width?: number };
 export type ReceiptItem = {
   name: string;
+  /** Original receipt spelling when Gemini returns a normalized French name. */
+  rawName?: string;
   qty: number;
   unitPrice: number;
   unit: 'pièce' | 'kg';
