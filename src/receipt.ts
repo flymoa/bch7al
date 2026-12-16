@@ -26,6 +26,8 @@ export type ReceiptResult = {
   rows: string[];
   /** Droit de timbre (cash payment tax): kept on the trip, never a product. */
   stamp: number | null;
+  /** Financial anomalies that require a manual check, not invented corrections. */
+  reviewWarnings?: string[];
 };
 
 /** The stamp duty only as printed on the ticket: never guessed from the total. */
@@ -35,12 +37,24 @@ export function inferStamp(_items: ReceiptItem[], _total: number | null, stamp: 
 
 // Article code at the start of a line, tolerant of camera misreads:
 // "(4)2000002693406", "1)2707827014620", "(l)7622202376115", "(1)27009970305B2".
-const CODE = /^\s*[(\[{]?\s*[0-9lI|!]\s*[)\]}]\s*[0-9OoBSIl|]{5,}\s*|^\s*[0-9OoBSIl|]{8,}\s+/;
+const CODE = /^\s*[(\[{]?\s*[0-9lI|!]\s*[)\]}]\s*[0-9OoBSIl|]{2,}(?=\s|$)\s*|^\s*[0-9OoBSIl|]{7,}\s+/;
+
+/** Strip leading retail item/VAT codes, never package sizes or model names.
+ * Explicit "(1)78" is a valid short Carrefour code. Bare codes must be long.
+ */
+export function stripReceiptItemCode(raw: string): string {
+  return raw.trim()
+    .replace(/^\s*[(\[{]?\s*[0-9lI|!]\s*[)\]}]\s*[0-9OoBSIl|]{2,}(?=\s|$)\s*/i, '')
+    .replace(/^\s*[0-9]{7,}(?=\s|$)\s*/, '')
+    .trim();
+}
 
 // Supermarket departments printed as group subtotals (Carrefour, Marjane...).
-const DEPARTMENTS = /^(surgel[eé]s?|fromagerie|biscuiterie|fruits? et l[eé]gumes|boucherie|charcuterie|traiteur|cr[eè]merie|[eé]picerie( sal[eé]e| sucr[eé]e)?|boissons?|liquides?|droguerie|parfumerie|hygi[eè]ne|entretien|boulangerie|p[aâ]tisserie|viennoiserie|poissonnerie|volaille|produits? frais|frais|laitiers?|bazar|textile|confiserie|petit d[eé]jeuner|conserves?|surgel[eé]s? sal[eé]s|b[eé]b[eé]|animaux|electrom[eé]nager|multim[eé]dia)$/i;
+const DEPARTMENTS = /^(surgel[eé]s?|fromagerie|biscuiterie|fruits? et l[eé]gumes|boucherie|charcuterie|traiteur|cr[eè]merie|[eé]picerie( sal[eé]e| sucr[eé]e)?|boissons?|liquides?|droguerie|parfumerie|hygi[eè]ne|entretien|boulangerie|p[aâ]tisserie|viennoiserie|poissonnerie|volaille|produits? frais|frais|laitiers?|bazar|textile|confiserie|petit d[eé]jeuner|conserves?|surgel[eé]s? sal[eé]s|sacherie|beaut[eé][- ]sant[eé]|b[eé]b[eé]|animaux|electrom[eé]nager|multim[eé]dia)$/i;
 
-const KNOWN_STORES = [...DEFAULT_STORES, 'Acima', 'Aswak Assalam', 'Label Vie', 'Carrefour Market', 'Kazyon', 'Atacadao', 'Soufi'].sort((a, b) => b.length - a.length);
+export function isReceiptDepartment(name: string): boolean { return DEPARTMENTS.test(name.trim()); }
+
+const KNOWN_STORES = [...DEFAULT_STORES, 'Acima', 'Aswak Assalam', 'Label Vie', 'Carrefour Market', 'Kazyon', 'Atacadao', 'Soufi', 'El Herri'].sort((a, b) => b.length - a.length);
 
 // Lines that are never products.
 const SKIP = /\b(total|sous[- ]?total|tva|t\.v\.a|ht|ttc|esp[eè]ces?|rendu|monnaie|carte|cb|visa|cash|ticket|caisse|caissier|merci|client|fid[eé]lit[eé]|points?|remise totale|net a payer|net à payer|a payer|à payer|montant|change|tel|t[eé]l[eé]phone|ice|patente|rc|if\b|cnss|adresse|capital|fiscal|editeur|cache|client divers|www|http|articles?|nombre|qt[eé] totale|solde|avoir|recu|reçu|facture|date|heure|n°|no\.|t[il1|][mnh]{1,2}bre|droits?|operation|vente|ventilation|taux|code promo|solde|offerts?|bienvenue|paiement)/i;
@@ -79,6 +93,7 @@ function num(s: string): number {
 /** The app's spelling of a store named anywhere in this text, or null. */
 export function knownStore(text: string): string | null {
   const head = text.toLowerCase();
+  if (/\b(?:el\s*heri{1,2}|el\s*her{1,2}i)\b|الهري/i.test(head)) return 'El Herri';
   return KNOWN_STORES.find((name) => head.includes(name.toLowerCase())) ?? null;
 }
 
@@ -144,7 +159,7 @@ export function parseReceipt(rawRows: string[]): ReceiptResult {
   const rows = rawRows.map(tidy);
   let store: string | null = null;
   const head = rows.slice(0, 8).join(' ').toLowerCase();
-  store = KNOWN_STORES.find((name) => head.includes(name.toLowerCase())) ?? null; // longest name first
+  store = knownStore(head);
 
   let date: string | null = null;
   for (const r of rows) {

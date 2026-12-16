@@ -2,7 +2,7 @@
 // answers with the list of articles, so Arabic names, tilted photos and grouped receipts
 // are read directly. The conversion code is separate from the network call so it can be
 // tested in Node.
-import { inferStamp, knownStore, UNNAMED, type ReceiptItem, type ReceiptResult } from './receipt';
+import { inferStamp, knownStore, isReceiptDepartment, stripReceiptItemCode, UNNAMED, type ReceiptItem, type ReceiptResult } from './receipt';
 
 /** Tried in this order; the first one the key may use is remembered. */
 export const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
@@ -19,14 +19,17 @@ Règles :
 - "f" : pour CHAQUE ligne lisible, donne un libellé français écrit en alphabet latin. Traduis la description même si le produit commercial exact est inconnu. Pour une marque ou un mot arabe inconnu, translittère fidèlement en lettres latines sans deviner une marque. Garde les détails, la variante, les abréviations non résolues, le poids, le volume et le conditionnement imprimés ; convertis aussi les chiffres arabes et unités lisibles (غ → g, لتر → L). Exemples : "حليب سنطرال 1 لتر" → "Lait Centrale 1 L", "شعرية صينية 250 غ" → "Vermicelles chinois 250 g", "فطر أسود" → "Champignons noirs".
 - L'incertitude sur une marque ou une variante n'est PAS une raison de laisser le nom en arabe : traduis les mots compris et translittère le reste. N'invente jamais de marque, de variante ou de conditionnement. N'utilise pas le prix pour identifier le produit. Si "n" est vide ou entièrement illisible, mets "f" = null ; si un code seul est lisible, conserve ce code sans inventer sa signification.
 - Avant de répondre, vérifie que chaque article lisible a un "f" sans lettres arabes, sans changer son "n" ni les valeurs numériques. Ne remplace pas un libellé précis par un nom générique.
-- Article au poids : "k" = true, "q" = le poids en kilos, "p" = le prix du kilo. Sinon "k" = false et "p" = null.
-- "2 x 2,50" veut dire q = 2 et t = 5.00 (t = le montant imprimé pour la ligne).
-- Une remise sur un article se retire de son "t".
-- Ne mets PAS dans items : sous-totaux de rayon, lignes TOTAL, TVA, paiement (espèces, carte), rendu, points de fidélité.
-- Le droit de timbre (« DROITS DE TIMBRE », souvent près de ESPECES) n'est PAS un article : ne le mets pas dans items, mets son montant dans "stamp_duty" (une seule fois, même s'il est imprimé deux fois). S'il n'est pas imprimé, "stamp_duty" = null.
-- "total" : le total à payer TTC, droit de timbre compris. "article_count" : le nombre d'articles imprimé sur le ticket, sinon null.
-- "store" : l'enseigne (Marjane, Carrefour, BIM...). "date" : la date d'achat.
-- Les nombres utilisent un point décimal. Si un chiffre est illisible, déduis-le des autres colonnes de la ligne ; sinon laisse l'article avec ce que tu lis.`;
+- Carrefour Market / Marjane : à gauche, le préfixe TVA et le code article, ex. "(4)2303641 CHAMPIGNON DE PARIS" ou "(1)78 SAC NON TISSE 47 X 2". Supprime ENTIEREMENT "(4)2303641", "(1)78" et tout code-barres en tête de n ET f. Ce préfixe n'est ni la quantité ni le nom. Garde "CHAMPIGNON DE PARIS", "SAC NON TISSE 47 X 2". Ne supprime pas LR06, 200ML, 500G ni les chiffres utiles au produit. Les lignes FROMAGERIE, CREMERIE, SACHERIE, BISCUITERIE, EPICERIE, SURGELE, BEAUTE-SANTE et FRUITS ET LEGUMES en gras sont des sous-totaux de rayon, pas des articles.
+- Carrefour / Marjane : le montant payé de chaque article est à droite. La ligne suivante "2 x 2,50" indique q = 2, t = 5.00 ; "0.628 kg x 51.95 MAD/kg" indique k = true, q = 0.628, p = 51.95, t = 32.62. Sans indication de quantité, q = 1, même pour un fromage ou un produit dont le nom contient "AU K". Un nombre de portions dans le NOM n'est pas la quantité achetée.
+- Tickets arabes El Herri / Soufi : lire les colonnes de gauche à droite : المجموع = montant de la ligne t ; الثمن = prix unitaire ; المادة = nom n ; العدد = quantité q à droite. Regroupe les noms sur plusieurs lignes (ex. MUESLI / GRANOLA / CHOCOLAT). عبار / عيار et les quantités fractionnaires peuvent indiquer la vente au poids. Exemple "33,66 | 33,00 | رز بسمتي عبار | 1,02" = Riz basmati, q 1.02 kg, p 33, t 33.66. "18.00 | 9.00 | شعرية صنية 250 غ | 2" = q 2, t 18, paquet 250 g, pas 0.250 kg. Si le poids imprimé est tronqué (0.04, 240/kg, montant 10.80), q = 0.045. Le libellé générique "Article" sans description ne donne pas une identité : n = "", f = null, garde son montant.
+- BIM : ignorer les marqueurs TVA %20 et l'astérisque des prix. "PILES LR03 4PC POWER %20 *12.50" = un paquet, q 1, t 12.50, nom sans %20. Ne transforme pas 4PC en q 4.
+- Article au poids : k = true, q = poids en kg, p = prix/kg. Sinon k = false et p = null. t est TOUJOURS le montant de la ligne après remise, jamais le prix unitaire.
+- Annulation : si une ligne positive et une ligne négative de même produit, quantité et montant s'annulent exactement, ne renvoie ni l'une ni l'autre (ex. MANGUE LOCALE FILIER +21.41 puis -21.41 ; garde la MANGUE IMPORT 17.12). Si la ligne négative ne peut pas être rapprochée avec certitude, conserve son t négatif pour vérification, sans inventer un autre montant. Une remise clairement liée à un article se retire de son t une seule fois.
+- Ne mets PAS dans items : sous-totaux, TOTAL, TVA, carte/CB AUTO, espèces/cache, rendu, points, codes promo ou pied de ticket.
+- Droit de timbre : prends uniquement le montant explicitement imprimé (DROITS DE TIMBRE, DONT DROIT DE TIMBRE, même avec faute d'impression). Jamais une ligne article. Si le même montant figure deux fois, compte-le UNE fois. Ne déduis pas de taxe du mode de paiement ni de l'écart des sommes. Absent = null.
+- Total : choisis le montant final à payer, timbre inclus. BIM TOTAL 33.90 + timbre 0.08 = TOTAL TTC 33.98 (ne prends pas DONT TVA 5.65 ni espèces 40). Carrefour TOTAL 116.96 avec DONT timbre 0.29 déjà inclus ; ne pas ajouter 0.29 au TOTAL. Marjane TOTAL 87.37, DONT timbre 0.22 ; la table TVA 87.15 n'est pas le total payé. Tickets arabes المجموع en bas = total payé. Ne pas confondre avec le montant donné ou rendu.
+- "article_count" = nombre imprimé (NOMBRE ARTICLES / عدد المنتوجات), pas un nombre recalculé. Les magasins comptent parfois les lignes, unités ou articles annulés différemment. Ne crée pas de lignes pour faire correspondre ce nombre.
+- "store" : enseigne (Carrefour Market, Marjane, BIM, El Herri, Soufi...). "date" : date d'achat au format ISO (JJ/MM/AAAA sur ticket). Les décimales utilisent un point dans le JSON. Vérifie les montants et quantités par rapport aux colonnes et au total ; ne modifie jamais un total imprimé pour forcer une égalité. Si une valeur ne peut pas être lue, n'invente rien.`;
 
 const SCHEMA = {
   type: 'object',
@@ -60,7 +63,14 @@ const n = (v: unknown): number | null => {
   return Number.isFinite(x) ? x : null;
 };
 const round = (x: number, d: number) => Math.round(x * 10 ** d) / 10 ** d;
-const STAMP = /t[il1][mn]bre|تنبر|تمبر|طابع/i;
+const STAMP = /t[il1|][mnh]{1,2}bre|تنبر|تمبر|طابع/i;
+const NON_PRODUCT = /^(?:(?:sous[- ]?)?total\b|t\.?v\.?a\b|dont\s+tva\b|rendu\b|esp[eè]ces?\b|cb\s+auto\b|paiement\b|cache\b|cash\b|carte\s+bancaire\b|nombre\s+(?:d['’]?\s*)?articles?\b|المجموع\s*$|عدد\s+المنتوجات|الباقي\s*$)/i;
+const nameKey = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+function cleanScannedName(value: unknown): string {
+  return stripReceiptItemCode(typeof value === 'string' ? value : '')
+    .replace(/\s+[%Z]\s?\d{1,2}\.?\s*$/i, '')
+    .replace(/\s+/g, ' ').trim();
+}
 
 /** Pulls the answer's text out of Gemini's reply (current and older reply shapes). */
 export function geminiText(resp: any): string {
@@ -88,46 +98,73 @@ export function geminiToReceipt(text: string): ReceiptResult {
     throw new Error('La réponse de Gemini est incomplète.');
   }
   const items: ReceiptItem[] = [];
+  const amounts: number[] = [];
+  const reviewWarnings: string[] = [];
+  const storeText = typeof data.store === 'string' ? data.store.trim() : '';
+  const store = storeText ? knownStore(storeText) ?? storeText : null;
+  const grouped = /carrefour|marjane/i.test(store ?? '');
   let stamp: number | null = n(data.stamp_duty);
   for (const raw of Array.isArray(data.items) ? data.items : []) {
-    let qty = n(raw?.q ?? raw?.qty) ?? 1;
-    let unitPrice = n(raw?.p ?? raw?.unit_price);
+    const rawQty = n(raw?.q ?? raw?.qty) ?? 1;
+    const rawPrice = n(raw?.p ?? raw?.unit_price);
     const line = n(raw?.t ?? raw?.line_total);
-    if (qty <= 0) qty = 1;
-    if (unitPrice === null && line !== null) unitPrice = line / qty;
-    if (unitPrice === null || unitPrice <= 0) continue;
-    const kg = raw?.k === true || raw?.unit === 'kg' || !Number.isInteger(qty);
-    // The printed line amount is the most reliable number: make the others agree with it.
-    if (line !== null && line > 0 && Math.abs(qty * unitPrice - line) > 0.06) {
-      if (kg) qty = round(line / unitPrice, 3);
-      else if (Number.isInteger(qty)) unitPrice = line / qty;
-    }
-    const printed = String(raw?.n ?? raw?.name ?? '').replace(/\s+/g, ' ').trim();
-    const normalized = typeof raw?.f === 'string' ? raw.f.replace(/\s+/g, ' ').trim() : '';
-    const name = printed ? normalized || printed : '';
-    // Gemini sometimes still lists it as an article: take the amount, keep it out of the items.
-    if (STAMP.test(printed) || STAMP.test(name)) {
-      if (stamp === null || stamp <= 0) stamp = round(line ?? unitPrice, 2);
+    const printed = cleanScannedName(raw?.n ?? raw?.name);
+    const normalized = cleanScannedName(raw?.f);
+    const name = printed && !/^articles?$/i.test(printed) ? normalized || printed : '';
+    // Filter payment/tax lines before numeric reconciliation.
+    if (STAMP.test(printed) || STAMP.test(normalized)) {
+      const value = line ?? rawPrice;
+      if ((stamp === null || stamp <= 0) && value !== null && value > 0) stamp = round(value, 2);
       continue;
     }
-    const nonProduct = /^(sous[- ]?)?total\b|^t\.?v\.?a\b|^rendu\b|^esp[eè]ces?\b/i;
-    if (nonProduct.test(printed) || nonProduct.test(name)) continue;
+    if (NON_PRODUCT.test(printed) || NON_PRODUCT.test(normalized)) continue;
+    if (grouped && isReceiptDepartment(printed)) continue;
+    const cancelled = (line !== null && line < 0) || rawQty < 0 || (rawPrice !== null && rawPrice < 0);
+    let qty = Math.abs(rawQty) || 1;
+    let unitPrice = rawPrice === null ? null : Math.abs(rawPrice);
+    const amount = line !== null ? Math.abs(line) : unitPrice === null ? null : qty * unitPrice;
+    if (amount === null || amount === 0) continue;
+    if (unitPrice === null) unitPrice = amount / qty;
+    if (unitPrice <= 0) continue;
+    const kg = raw?.k === true || raw?.unit === 'kg' || !Number.isInteger(qty);
+    // The printed line amount is the most reliable number: make the others agree with it.
+    if (Math.abs(qty * unitPrice - amount) > 0.06) {
+      if (kg) qty = round(amount / unitPrice, 3);
+      else if (Number.isInteger(qty)) unitPrice = amount / qty;
+    }
     const item: ReceiptItem = { name: name || UNNAMED, qty: kg ? round(qty, 3) : qty, unitPrice: round(unitPrice, 2), unit: kg ? 'kg' : 'pièce' };
     if (!name) item.unnamed = true;
     if (printed && printed !== name) item.rawName = printed;
+    if (cancelled) {
+      // Only cancel one matching earlier purchase, with the same printed identity, units,
+      // quantity and cent amount. Unmatched negatives need explicit user review.
+      const key = nameKey(printed || name);
+      let index = -1;
+      for (let i = items.length - 1; i >= 0; i--) {
+        const candidate = items[i];
+        if (key && !item.unnamed && !candidate.unnamed &&
+            nameKey(candidate.rawName ?? candidate.name) === key &&
+            candidate.unit === item.unit && Math.abs(candidate.qty - item.qty) < 0.0005 &&
+            amounts[i] === round(amount, 2)) { index = i; break; }
+      }
+      if (index >= 0) { items.splice(index, 1); amounts.splice(index, 1); }
+      else reviewWarnings.push('Annulation ou remise à vérifier : ' + (name || printed || UNNAMED) + ' (-' + amount.toFixed(2) + ' DH)');
+      continue;
+    }
     items.push(item);
+    amounts.push(round(amount, 2));
   }
   const date = typeof data.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.date) ? data.date : null;
-  const storeText = typeof data.store === 'string' ? data.store.trim() : '';
   const count = n(data.article_count);
   return {
-    store: storeText ? knownStore(storeText) ?? storeText : null,
+    store,
     date,
     items,
     total: n(data.total),
     expected: count !== null && count > 0 ? Math.round(count) : null,
     rows: items.map((i) => `${i.rawName ?? i.name}  ${i.qty} x ${i.unitPrice.toFixed(2)}`),
     stamp: inferStamp(items, n(data.total), stamp),
+    ...(reviewWarnings.length ? { reviewWarnings } : {}),
   };
 }
 
