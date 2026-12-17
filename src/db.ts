@@ -287,10 +287,11 @@ export async function mergeCandidates(db: Db, source: Pick<ProductRow,'id'|'name
   const filter = catalogFilter(query);
   const identities = await db.getAllAsync<{id:number;name:string;unit:string}>(
     `SELECT p.id,p.name,p.unit FROM products p ${filter.sql} ${filter.sql ? 'AND' : 'WHERE'} p.id <> ? AND p.unit = ?`, [...filter.args, source.id, source.unit]);
+  const exact = q ? await findProduct(db, query) : null;
   const ranked = identities.filter(p => !productConflict(source,p) && !STAMP_NAME.test(p.name))
-    .map(p => ({p, score: similarity(source.name,p.name)}))
+    .map(p => ({p, score: similarity(source.name,p.name), exact: exact?.id === p.id ? 1 : 0}))
     .filter(x => q || x.score >= 0.45)
-    .sort((a,b) => b.score-a.score || a.p.name.localeCompare(b.p.name) || a.p.id-b.p.id).slice(0,8);
+    .sort((a,b) => b.exact-a.exact || b.score-a.score || a.p.name.localeCompare(b.p.name) || a.p.id-b.p.id).slice(0,8);
   return (await Promise.all(ranked.map(x => getProduct(db,x.p.id)))).filter((p): p is ProductRow => p !== null);
 }
 
@@ -780,25 +781,25 @@ export async function monthStats(db: Db, month: string): Promise<MonthStats> {
   const byStore = await db.getAllAsync<StoreSpend>(
     `SELECT s.name AS store, SUM(i.qty * i.unit_price) AS total, COUNT(DISTINCT t.id) AS trips
      FROM items i JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id
-     WHERE substr(t.date, 1, 7) = ? GROUP BY s.id ORDER BY total DESC`,
+     WHERE t.date >= ?1 || '-01' AND t.date < ?1 || '-32' GROUP BY s.id ORDER BY total DESC`,
     [month],
   );
   const topProducts = await db.getAllAsync<ProductSpend>(
     `SELECT p.id, p.name, p.unit, SUM(i.qty * i.unit_price) AS total, SUM(i.qty) AS qty
      FROM items i JOIN trips t ON t.id = i.trip_id JOIN products p ON p.id = i.product_id
-     WHERE substr(t.date, 1, 7) = ? GROUP BY p.id ORDER BY total DESC LIMIT 5`,
+     WHERE t.date >= ?1 || '-01' AND t.date < ?1 || '-32' GROUP BY p.id ORDER BY total DESC LIMIT 5`,
     [month],
   );
   // For each product bought this month: latest price this month vs. latest price before the month started.
   const rows = await db.getAllAsync<{ id: number; name: string; unit: string; now: number; before: number | null; spend: number; qty: number }>(
     `SELECT p.id, p.name, p.unit,
        (SELECT i2.unit_price FROM items i2 JOIN trips t2 ON t2.id = i2.trip_id
-         WHERE i2.product_id = p.id AND substr(t2.date, 1, 7) = ?1 ORDER BY t2.date DESC, i2.id DESC LIMIT 1) AS now,
+         WHERE i2.product_id = p.id AND t2.date >= ?1 || '-01' AND t2.date < ?1 || '-32' ORDER BY t2.date DESC, i2.id DESC LIMIT 1) AS now,
        (SELECT i3.unit_price FROM items i3 JOIN trips t3 ON t3.id = i3.trip_id
          WHERE i3.product_id = p.id AND t3.date < ?1 || '-01' ORDER BY t3.date DESC, i3.id DESC LIMIT 1) AS before,
        SUM(i.qty * i.unit_price) AS spend, SUM(i.qty) AS qty
      FROM items i JOIN trips t ON t.id = i.trip_id JOIN products p ON p.id = i.product_id
-     WHERE substr(t.date, 1, 7) = ?1 GROUP BY p.id`,
+     WHERE t.date >= ?1 || '-01' AND t.date < ?1 || '-32' GROUP BY p.id`,
     [month],
   );
   const moves: PriceMove[] = rows

@@ -45,7 +45,23 @@ async function main() {
     assert.equal((await time('list_ms',()=>D.listPlan(db))).lines[0].best?.price,10);
     assert.equal((await time('save_ms',()=>D.saveTrip(db,{store:'Test',date:'2026-12-01',items:[{name:'Produit test 1',unit:'pièce',qty:2,unitPrice:11}]})))>0,true);
     // Full backup/restore on a representative 10k-row fixture (larger scenarios benchmark hot paths).
-    if(n===10000 || n===50000){const backup=await time('export_ms',()=>D.exportCsv(db));assert.equal(backup.rows,n+1);await time('restore_ms',()=>D.importCsv(db,backup.csv));assert.equal((await D.counts(db)).items,n+1);assert.equal((await D.findProduct(db,'libelle test 1'))?.name,'Produit test 1');}
+    if(n===10000 || n===50000){
+      const beforeMonth=await D.monthSummary(db,'2026-11');
+      const beforeList=await D.listPlan(db);
+      const beforeProduct=await D.findProduct(db,'libelle test 1');
+      const beforeHistory=await D.productHistory(db,beforeProduct!.id);
+      const backup=await time('export_ms',()=>D.exportCsv(db));assert.equal(backup.rows,n+1);
+      let progress=0;
+      await time('restore_ms',()=>D.importCsv(db,backup.csv,(done,total)=>{assert.ok(done>=progress&&done<=total);progress=done;}));
+      assert.equal(progress,n+1);
+      assert.equal((await D.counts(db)).items,n+1);
+      const restored=await D.findProduct(db,'libelle test 1');
+      assert.equal(restored?.name,'Produit test 1');
+      assert.deepEqual(await D.productHistory(db,restored!.id),beforeHistory);
+      assert.deepEqual(await D.monthSummary(db,'2026-11'),beforeMonth);
+      const afterList=await D.listPlan(db);
+      assert.deepEqual(afterList.stores,beforeList.stores);
+    }
     console.log(JSON.stringify({syntheticPurchaseRows:n, ...results}));
     raw.close();
   }

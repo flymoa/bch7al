@@ -4,7 +4,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, ScrollView, Text, View } from 'react-native';
 import { Icon } from '@/components/icon';
-import { ChangeChip, Empty, Field, Pill, Row, Screen, ScreenTitle, Sparkline, Tile, openNewTrip, t } from '@/components/ui';
+import { Button, ChangeChip, Empty, Field, Pill, Row, Screen, ScreenTitle, Sparkline, Tile, openNewTrip, t } from '@/components/ui';
 import { countCatalog, listProducts, recentPrices, type ProductRow } from '@/db';
 import { basePrice, money, perUnit as per, plural } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
@@ -31,7 +31,8 @@ export default function Products() {
 
   const PAGE = 60;
   const [total, setTotal] = useState<number | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadedQuery, setLoadedQuery] = useState<{ search: string; sort: Sort } | null>(null);
   const cursor = useRef(0);
   const epoch = useRef(0);
   const pending = useRef(false);
@@ -50,7 +51,8 @@ export default function Products() {
       if (count !== null) setTotal(count);
       setFailure('');
       const visible = res.filter(p => !/timbre/i.test(p.name));
-      setRows(old => reset ? visible : [...(old ?? []), ...visible]);
+      setRows(old => reset ? visible : [...(old ?? []), ...visible.filter(item => !(old ?? []).some(previous => previous.id === item.id))]);
+      if (reset) setLoadedQuery({ search, sort });
       const sp = await recentPrices(db, 8, visible.map(p=>p.id)).catch(() => ({}));
       if (generation === epoch.current) setSparks(old => reset ? sp : {...old,...sp});
     } catch (e) {
@@ -65,13 +67,13 @@ export default function Products() {
     const timer = setTimeout(() => { void fetchPage(true, generation); }, search.trim() ? 120 : 0);
     return () => { clearTimeout(timer); ++epoch.current; pending.current = false; };
   }, [fetchPage, search]));
-  const shown = rows ?? [];
-
-  const nothingYet = rows !== null && rows.length === 0 && search.trim() === '' && !failure;
+  const current = loadedQuery?.search === search && loadedQuery?.sort === sort;
+  const shown = current ? rows ?? [] : [];
+  const nothingYet = current && total === 0 && search.trim() === '' && sort !== 'moves' && !failure;
 
   return (
     <Screen tab="products">
-      <ScreenTitle title="Produits" meta={total !== null && !nothingYet ? plural(total, 'produit', 'produits') : undefined} />
+      <ScreenTitle title="Produits" meta={current && total !== null && !nothingYet ? plural(total, 'produit', 'produits') : undefined} />
       {nothingYet ? (
         <View style={st.pad}>
           <Empty icon="products" darija="Walou hna" title="Aucun produit pour l'instant" text="Chaque article d'une course arrive ici, avec son prix dans chaque magasin." action={{ label: 'Nouvelle course', icon: 'plus', onPress: () => openNewTrip('manual') }} />
@@ -94,9 +96,9 @@ export default function Products() {
             keyboardShouldPersistTaps="handled"
             initialNumToRender={14}
             onEndReachedThreshold={0.6}
-            onEndReached={() => { if (!pending.current && total !== null && cursor.current < total) void fetchPage(false, epoch.current); }}
-            ListFooterComponent={loading ? <ActivityIndicator color={colors.primary} style={{ padding: space.md }} /> : failure ? <Text style={[t.meta, st.none]}>{failure}</Text> : null}
-            ListEmptyComponent={rows ? (
+            onEndReached={() => { if (current && !pending.current && total !== null && cursor.current < total) void fetchPage(false, epoch.current); }}
+            ListFooterComponent={loading ? <ActivityIndicator color={colors.primary} style={{ padding: space.md }} /> : failure ? <Button kind="outline" label="Réessayer" onPress={() => { void fetchPage(!current, epoch.current); }} /> : current && total !== null && cursor.current < total ? <Button kind="outline" label="Afficher plus" onPress={() => { void fetchPage(false, epoch.current); }} /> : null}
+            ListEmptyComponent={current && !loading ? (
               <Text style={[t.body, st.none]}>{failure ? `Erreur de lecture : ${failure}` : sort === 'moves' && !search ? "Aucun prix n'a monté à ton dernier achat. Mzyan." : `Aucun produit ne correspond à « ${search.trim()} ».`}</Text>
             ) : undefined}
             renderItem={({ item: p, index }) => {

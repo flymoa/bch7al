@@ -119,7 +119,7 @@ export default function Home() {
               ) : null}
             </Pressable>
           </FadeIn>
-        ) : <View style={st.hero}><ActivityIndicator color={colors.onHero} /><Text style={st.heroMetaText}>{loadError ? 'Impossible de charger les données.' : 'Chargement de tes courses…'}</Text></View>}
+        ) : <View style={st.hero}>{!loadError ? <ActivityIndicator color={colors.onHero} /> : null}<Text style={st.heroMetaText}>{loadError ? 'Impossible de charger les données.' : 'Chargement de tes courses…'}</Text></View>}
 
         {needBackup ? <Notice icon="export" text="Sauvegarde tes courses : elles ne sont que sur ce téléphone" onPress={() => router.push('/settings')} /> : null}
         {recap ? <Notice icon="month" text={`Ton mois de ${monthLabel(recap).replace(/ \d{4}$/, '').toLowerCase()} est prêt`} onPress={() => router.replace(`/month?month=${recap}`)} /> : null}

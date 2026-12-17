@@ -128,7 +128,7 @@ export default function ProductDetail() {
           <View style={st.edit}>
             <View style={st.wrap}>
               <Pill label="Renommer" active={mode === 'rename'} onPress={() => { if (!busy) setMode('rename'); }} />
-              <Pill label="Fusionner" active={mode === 'merge'} onPress={() => { if (!busy) { setCandidates([]); setCandidateBusy(true); setMode('merge'); } }} />
+              <Pill label="Fusionner" active={mode === 'merge'} onPress={() => { if (!busy && mode !== 'merge') { setCandidates([]); setCandidateBusy(true); setMode('merge'); } }} />
             </View>
             {mode === 'rename' ? <>
               <Text style={t.label}>NOM DU PRODUIT</Text>
@@ -139,7 +139,7 @@ export default function ProductDetail() {
               <Button label="Enregistrer" icon="check" onPress={saveEdit} disabled={busy} />
             </> : <>
               <Text style={t.label}>PRODUIT À CONSERVER</Text>
-              <Field accessibilityLabel="Chercher le produit à conserver" value={mergeName} onChangeText={value => { setMergeName(value); setCandidates([]); setCandidateBusy(true); }} placeholder="Chercher un produit…" />
+              <Field accessibilityLabel="Chercher le produit à conserver" value={mergeName} onChangeText={value => { if (value !== mergeName) { setMergeName(value); setCandidates([]); setCandidateBusy(true); } }} placeholder="Chercher un produit…" />
               <Text style={t.meta}>{mergeName.trim() ? 'RÉSULTATS COMPATIBLES' : 'PRODUITS SIMILAIRES'}</Text>
               {candidateBusy ? <ActivityIndicator color={colors.primary} /> : candidates.length ? (
                 <Group>
