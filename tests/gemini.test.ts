@@ -321,6 +321,22 @@ async function testGeminiFallback() {
     };
     await assert.rejects(geminiRead('test', 'image/jpeg', 'test-key-invalid'), /API key invalid/);
     assert.equal(seen.length, 1);
+    const realNow = Date.now;
+    let now = realNow();
+    try {
+      Date.now = () => now;
+      seen.length = 0;
+      globalThis.fetch = async (_url, init) => {
+        seen.push(JSON.parse(String(init?.body)).model);
+        if (seen.length < 3) {
+          now += 22000;
+          const error = new Error('Timeout'); error.name = 'AbortError'; throw error;
+        }
+        return success(good);
+      };
+      assert.equal((await geminiRead('test', 'image/jpeg', 'test-key-slow')).model, GEMINI_MODELS[2]);
+      assert.deepEqual(seen, GEMINI_MODELS);
+    } finally { Date.now = realNow; }
   } finally { globalThis.fetch = originalFetch; }
 }
 testGeminiFallback().then(() => console.log('gemini: ok')).catch(e => { console.error(e); process.exitCode = 1; });

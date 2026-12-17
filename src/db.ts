@@ -454,7 +454,9 @@ async function writeTrip(db: Db, trip: NewTrip): Promise<number> {
     if (it.confirmedReceiptAlias) {
       const aliasKey = productKey(it.confirmedReceiptAlias);
       const owner = await findProduct(db, it.confirmedReceiptAlias);
-      // Never replace another product's alias/canonical name.
+      // Never replace another product's alias/canonical name, even if another line
+      // in this same trip has just claimed it. Roll the entire save back on conflict.
+      if (owner && owner.id !== pid) throw new Error('Ce libellé du ticket appartient déjà à un autre produit.');
       if (aliasKey && !owner) await db.runAsync('INSERT OR IGNORE INTO aliases (key, product_id) VALUES (?, ?)', [aliasKey, pid]);
     }
   }

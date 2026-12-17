@@ -35,7 +35,7 @@ type Line = {
   normalizeFrom?: { id: number; name: string; confirmed?: boolean };
   nameConflict?: boolean;
   /** a known product this receipt spelling looks like */
-  suggest?: { name: string; unit: string; avg: number | null };
+  suggest?: { id: number; name: string; unit: string; avg: number | null };
 };
 type NewLine = Omit<Line, 'id'>;
 type ScanState = { count: number; total: number | null; lines: number; missing: number; unnamed: number; warning?: string; photo?: Photo; failed?: boolean; reviewWarnings?: string[]; engine?: ScanResult['engine']; model?: string };
@@ -198,7 +198,7 @@ export default function TripForm() {
   const acceptSuggest = (it: Line) => {
     if (!it.suggest) return;
     const same = it.suggest.unit === it.unit;
-    update(it.id, { name: it.suggest.name, raw: it.raw ?? it.name, known: true, last: editId || !same ? null : it.suggest.avg, suggest: undefined });
+    update(it.id, { name: it.suggest.name, raw: it.raw ?? it.name, known: true, last: editId || !same ? null : it.suggest.avg, matchedProduct: same ? { id: it.suggest.id, name: it.suggest.name } : undefined, suggest: undefined });
   };
 
   // Explicit, user-initiated search. No Gemini request and no receipt photo is sent.
@@ -227,6 +227,10 @@ export default function TripForm() {
       }
       if (target && (target.unit !== it.unit || (original && target.id !== original.id))) {
         Alert.alert('Nom déjà utilisé', 'Un autre produit utilise ce nom. Les historiques ne seront pas fusionnés.'); return;
+      }
+      const aliasOwner = it.receiptName ? await findProduct(db, it.receiptName) : null;
+      if (aliasOwner && aliasOwner.id !== (original ?? target)?.id) {
+        Alert.alert('Libellé déjà utilisé', 'Ce libellé du ticket correspond déjà à un autre produit. Aucun historique ne sera modifié.'); return;
       }
       const displayName = original ? clean : (target?.name ?? clean);
       update(it.id, {
@@ -305,7 +309,7 @@ export default function TripForm() {
         productCode: it.productCode,
         matchedProduct: existing && existing.unit === it.unit ? { id: existing.id, name: existing.name } : undefined,
         normalizeFrom, nameConflict,
-        suggest: close ? { name: close.name, unit: close.unit, avg: close.avg_price } : undefined,
+        suggest: close ? { id: close.id, name: close.name, unit: close.unit, avg: close.avg_price } : undefined,
       });
     }
     setItems((cur) => [...cur.filter((x) => !x.scanned), ...lines.map((l) => ({ ...l, id: nextLineId++ }))]);
