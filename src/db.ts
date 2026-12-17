@@ -312,6 +312,10 @@ export async function updateProduct(db: Db, id: number, name: string, unit: stri
     // An alias collision must not be overwritten, even in an older database.
     const alias = await db.getFirstAsync<{ product_id: number }>('SELECT product_id FROM aliases WHERE key = ?', [key]);
     if (alias && alias.product_id !== id) throw new Error('Ce libellé appartient déjà à un autre produit.');
+    if (old.key !== key) {
+      const oldAlias = await db.getFirstAsync<{ product_id: number }>('SELECT product_id FROM aliases WHERE key = ?', [old.key]);
+      if (oldAlias && oldAlias.product_id !== id) throw new Error('Ancien libellé en conflit. Corrige l’alias avant de renommer.');
+    }
     await db.runAsync('DELETE FROM aliases WHERE key = ? AND product_id = ?', [key, id]);
     await db.runAsync('UPDATE products SET name = ?, key = ?, unit = ? WHERE id = ?', [clean, key, unit, id]);
     if (old.key !== key) await db.runAsync('INSERT OR IGNORE INTO aliases (key, product_id) VALUES (?, ?)', [old.key, id]);
@@ -485,7 +489,8 @@ async function scannedProductId(db: Db, it: NewItem): Promise<number> {
   }
   // The new key may already be this product's alias; promote it to the canonical key.
   const alias = await db.getFirstAsync<{ product_id: number }>('SELECT product_id FROM aliases WHERE key = ?', [newKey]);
-  if (alias && alias.product_id !== original.id) {
+  const oldKeyAlias = await db.getFirstAsync<{ product_id: number }>('SELECT product_id FROM aliases WHERE key = ?', [original.key]);
+  if ((alias && alias.product_id !== original.id) || (oldKeyAlias && oldKeyAlias.product_id !== original.id)) {
     if (from.confirmed) throw new Error('Alias en conflit.');
     return original.id;
   }
@@ -643,6 +648,8 @@ export async function importCsv(db: Db, text: string): Promise<{ trips: number; 
     trip.items.push({ name, unit: (r[cUnit] ?? '').trim() || 'pièce', qty: q, unitPrice: price, promo: cPromo >= 0 && (r[cPromo] ?? '').trim() === '1' });
     items++;
   });
+  // A metadata-only or truncated export cannot silently erase recorded purchases.
+  if (!trips.size) throw new Error('Aucune course dans la sauvegarde.');
 
   await db.withTransactionAsync(async () => {
     await db.runAsync('DELETE FROM items', []);

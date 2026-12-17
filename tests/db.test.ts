@@ -145,6 +145,8 @@ async function main() {
   // a broken backup must not wipe the data
   await assert.rejects(D.importCsv(db, 'date;magasin;produit;unite;quantite;prix_unitaire\n2026-11-01;BIM;Riz;kg;abc;10\n'));
   await assert.rejects(D.importCsv(db, 'nope;nope\n1;2\n'));
+  const metadataOnly = before.csv.split('\n').filter((row, i) => i === 0 || !/^\d{4}-\d{2}-\d{2}/.test(row)).join('\n');
+  await assert.rejects(D.importCsv(db, metadataOnly), /Aucune course/);
   assert.equal((await D.counts(db)).trips, 4);
 
   // statistics on a fresh database

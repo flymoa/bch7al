@@ -116,6 +116,12 @@ async function main() {
   assert.deepEqual((await D.listTrips(recovery)).map(x => x.total).sort(), totalsBefore.map(x => x.total).sort());
   await assert.rejects(D.addAlias(db, 'Huile de table 1L', huile.id), /Contenances/);
   await assert.rejects(D.updateProduct(db, huile.id, 'Huile de table 1L', 'pièce'), /Contenances/);
+  // Simulate a legacy shadowed alias. The canonical name must keep priority.
+  await db.runAsync('INSERT INTO aliases(key,product_id) VALUES (?,?)', ['huile de table 5l', milk.id]);
+  assert.equal((await D.findProduct(db,'Huile de table 5L'))!.id,huile.id);
+  assert.deepEqual((await D.listProducts(db,'huile de table 5l')).map(p=>p.id),[huile.id]);
+  await assert.rejects(D.updateProduct(db,huile.id,'Huile de table premium 5L','pièce'),/Ancien libellé en conflit/);
+  await D.removeAlias(db,'huile de table 5l');
 
   // backup round trip keeps promo and aliases
   const { csv } = await D.exportCsv(db);
