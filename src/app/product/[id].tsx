@@ -90,7 +90,7 @@ export default function ProductDetail() {
       const conflict = productConflict(product, target);
       if (conflict) return Alert.alert('Fusion impossible', conflict);
       Alert.alert('Confirmer la fusion',
-        `${product.name} (${product.n} achats, ${product.unit}) → ${target.name} (${target.n} achats, ${target.unit}).\n\nVérifie la marque, le format et la variante. Les historiques seront regroupés sans changer les montants. Une sauvegarde CSV locale sera créée avant la fusion.`,
+        `${product.name} (${product.n} achats, ${product.unit}) → ${target.name} (${target.n} achats, ${target.unit}).\n\nVérifie la marque, le format et la variante. Les historiques seront regroupés sans changer les montants. Une sauvegarde CSV locale sera créée avant la fusion (elle remplacera le précédent point de récupération).`,
         [{ text: 'Annuler', style: 'cancel' }, { text: 'Fusionner', style: 'destructive', onPress: async () => {
           setBusy(true);
           try {

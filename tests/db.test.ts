@@ -135,6 +135,13 @@ async function main() {
   assert.equal(after, snapshot, 'restore must give back the same data');
   assert.equal((await D.exportCsv(db)).csv.replace(/;\d+\n/g, '\n'), before.csv.replace(/;\d+\n/g, '\n'));
 
+  // Empty list/budget in a modern backup is intentional, not missing data.
+  await D.addListItem(db, 'Produit temporaire');
+  await D.setPref(db, 'budget', '999');
+  await D.importCsv(db, before.csv);
+  assert.equal((await D.listPlan(db)).lines.length, 0);
+  assert.equal(await D.getPref(db, 'budget'), '');
+
   // a broken backup must not wipe the data
   await assert.rejects(D.importCsv(db, 'date;magasin;produit;unite;quantite;prix_unitaire\n2026-11-01;BIM;Riz;kg;abc;10\n'));
   await assert.rejects(D.importCsv(db, 'nope;nope\n1;2\n'));

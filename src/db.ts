@@ -262,7 +262,7 @@ export async function listProducts(db: Db, search = '', order: 'name' | 'frequen
   if (!key) return db.getAllAsync<ProductRow>(`${PRODUCT_SELECT} ORDER BY ${orderBy} LIMIT ?`, [limit]);
   const pattern = '%' + key.replace(/[%_]/g, '') + '%';
   return db.getAllAsync<ProductRow>(
-    `${PRODUCT_SELECT} WHERE p.key LIKE ? OR EXISTS (SELECT 1 FROM aliases a WHERE a.product_id = p.id AND a.key LIKE ?) ORDER BY ${orderBy} LIMIT ?`,
+    `${PRODUCT_SELECT} WHERE p.key LIKE ? OR EXISTS (SELECT 1 FROM aliases a WHERE a.product_id = p.id AND a.key LIKE ? AND NOT EXISTS (SELECT 1 FROM products c WHERE c.key = a.key AND c.id <> p.id)) ORDER BY ${orderBy} LIMIT ?`,
     [pattern, pattern, limit],
   );
 }
@@ -284,7 +284,7 @@ export async function productHistory(db: Db, id: number): Promise<HistoryRow[]> 
  * spellings were listed, keep one unchecked entry when either was unchecked. */
 async function syncProductList(db: Db, id: number, name: string, key: string) {
   const rows = await db.getAllAsync<{ id: number; done: number }>(
-    'SELECT id, done FROM list_items WHERE key = ? OR key IN (SELECT key FROM aliases WHERE product_id = ?) ORDER BY id', [key, id]);
+    'SELECT id, done FROM list_items WHERE key = ? OR key IN (SELECT a.key FROM aliases a WHERE a.product_id = ? AND NOT EXISTS (SELECT 1 FROM products p WHERE p.key = a.key AND p.id <> a.product_id)) ORDER BY id', [key, id]);
   if (!rows.length) return;
   const keep = rows[0].id;
   for (const r of rows.slice(1)) await db.runAsync('DELETE FROM list_items WHERE id = ?', [r.id]);
@@ -358,6 +358,10 @@ export async function addAlias(db: Db, name: string, productIdValue: number): Pr
   const own = await db.getFirstAsync<{ id: number }>('SELECT id FROM products WHERE key = ?', [key]);
   if (own && own.id !== productIdValue) throw new Error('Ce libellé appartient déjà à un autre produit.');
   if (own) return;
+  const target = await identity(db, productIdValue);
+  if (!target) throw new Error('Produit introuvable.');
+  const conflict = productConflict(target, { name });
+  if (conflict) throw new Error(conflict);
   const existing = await db.getFirstAsync<{ product_id: number }>('SELECT product_id FROM aliases WHERE key = ?', [key]);
   if (existing && existing.product_id !== productIdValue) throw new Error('Ce libellé appartient déjà à un autre produit.');
   await db.runAsync('INSERT OR IGNORE INTO aliases (key, product_id) VALUES (?, ?)', [key, productIdValue]);
@@ -573,9 +577,10 @@ export async function exportCsv(db: Db): Promise<{ csv: string; rows: number }> 
   for (const a of aliases) out.push([ALIAS_MARK, '', a.name, a.key, '', '', '', '', '']);
   // The shopping list and the budget ride along on marked lines at the end.
   const list = await db.getAllAsync<{ name: string; done: number }>('SELECT name, done FROM list_items ORDER BY id', []);
+  if (!list.length) out.push([LIST_MARK, '', '', '', '', '', '', '', '']);
   for (const l of list) out.push([LIST_MARK, '', l.name, '', l.done ? 1 : 0, '', '', '', '']);
   const budget = await getPref(db, 'budget');
-  if (budget) out.push([BUDGET_MARK, '', '', '', '', budget, '', '', '']);
+  out.push([BUDGET_MARK, '', '', '', '', budget ?? '', '', '', '']);
   return { csv: toCsv(out), rows: rows.length };
 }
 
@@ -600,15 +605,18 @@ export async function importCsv(db: Db, text: string): Promise<{ trips: number; 
   const trips = new Map<string, NewTrip>();
   const list: { name: string; done: boolean }[] = [];
   let budget: string | null = null;
+  let listIncluded = false, budgetIncluded = false;
   let items = 0;
   rows.slice(1).forEach((r, idx) => {
     const line = idx + 2;
     const mark = (r[cDate] ?? '').trim();
     if (mark === LIST_MARK) {
+      listIncluded = true;
       if (productKey(r[cName] ?? '')) list.push({ name: cleanName(r[cName]), done: (r[cQty] ?? '').trim() === '1' });
       return;
     }
     if (mark === BUDGET_MARK) {
+      budgetIncluded = true;
       budget = (r[cPrice] ?? '').trim() || null;
       return;
     }
@@ -643,13 +651,13 @@ export async function importCsv(db: Db, text: string): Promise<{ trips: number; 
     await db.runAsync('DELETE FROM products', []);
     await db.runAsync('DELETE FROM stores', []);
     for (const trip of trips.values()) await writeTrip(db, trip);
-    if (list.length) {
+    if (listIncluded) {
       await db.runAsync('DELETE FROM list_items', []);
       for (const l of list) {
         await db.runAsync('INSERT OR IGNORE INTO list_items (name, key, done) VALUES (?, ?, ?)', [l.name, productKey(l.name), l.done ? 1 : 0]);
       }
     }
-    if (budget) await setPref(db, 'budget', budget);
+    if (budgetIncluded) await setPref(db, 'budget', budget ?? '');
     for (const a of aliases) {
       const p = await db.getFirstAsync<{ id: number }>('SELECT id FROM products WHERE key = ?', [productKey(a.name)]);
       if (p) await db.runAsync('INSERT OR IGNORE INTO aliases (key, product_id) VALUES (?, ?)', [a.key, p.id]);
@@ -806,7 +814,7 @@ export async function addListItem(db: Db, name: string): Promise<boolean> {
   const key = productKey(display);
   if (!key) throw new Error('Nom vide');
   const found = product
-    ? await db.getFirstAsync<{ id: number }>('SELECT id FROM list_items WHERE key = ? OR key IN (SELECT key FROM aliases WHERE product_id = ?) ORDER BY id LIMIT 1', [key, product.id])
+    ? await db.getFirstAsync<{ id: number }>('SELECT id FROM list_items WHERE key = ? OR key IN (SELECT a.key FROM aliases a WHERE a.product_id = ? AND NOT EXISTS (SELECT 1 FROM products p WHERE p.key = a.key AND p.id <> a.product_id)) ORDER BY id LIMIT 1', [key, product.id])
     : await db.getFirstAsync<{ id: number }>('SELECT id FROM list_items WHERE key = ?', [key]);
   if (found) {
     await db.runAsync('UPDATE list_items SET done = 0 WHERE id = ?', [found.id]);

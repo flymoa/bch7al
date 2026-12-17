@@ -42,3 +42,5 @@ Product identification is optional: tap the search icon on a scanned product, ch
 
 ### Product reliability V1
 Local SQLite schema and Gemini extraction stay unchanged. Search includes aliases. Rename does not merge; explicit merge checks known units, formats and variants, preserves quantities and prices, and updates shopping-list references. A rolling local CSV checkpoint is verified before a merge and can be exported from Settings. It is not a full SQLite snapshot and does not include credentials; restoring it replaces current purchase data. `npm run test:db-performance` benchmarks isolated synthetic data, not Android performance.
+
+New CSV backups explicitly mark empty shopping lists and budgets; older unmarked exports remain supported. Recovery is via export of the latest pre-merge checkpoint and the existing CSV restore screen. This is a rolling checkpoint, not per-merge undo or device-loss protection.

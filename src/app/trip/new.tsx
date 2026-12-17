@@ -208,7 +208,7 @@ export default function TripForm() {
 
   const acceptSuggest = (it: Line) => {
     if (!it.suggest) return;
-    const conflict = productConflict(it, it.suggest);
+    const conflict = productConflict(it, it.suggest) ?? (it.receiptName ? productConflict({ name: it.receiptName, unit: it.unit }, it.suggest) : null);
     if (conflict) { Alert.alert('Produits différents', conflict); return; }
     const same = it.suggest.unit === it.unit;
     update(it.id, { name: it.suggest.name, raw: it.raw ?? it.name, known: true, last: editId || !same ? null : it.suggest.avg, matchedProduct: same ? { id: it.suggest.id, name: it.suggest.name } : undefined, suggest: undefined });
@@ -245,7 +245,8 @@ export default function TripForm() {
       if (aliasOwner && aliasOwner.id !== (original ?? target)?.id) {
         Alert.alert('Libellé déjà utilisé', 'Ce libellé du ticket correspond déjà à un autre produit. Aucun historique ne sera modifié.'); return;
       }
-      const conflict = productConflict(original ?? it, { name: clean, unit: it.unit });
+      const conflict = productConflict(original ?? it, { name: clean, unit: it.unit })
+        ?? (it.receiptName ? productConflict({ name: it.receiptName, unit: it.unit }, { name: clean, unit: it.unit }) : null);
       if (conflict) { Alert.alert('Produits différents', conflict); return; }
       const displayName = original ? clean : (target?.name ?? clean);
       update(it.id, {
@@ -312,7 +313,7 @@ export default function TripForm() {
       }
       let close: ProductRow | null = null;
       try {
-        close = !existing && !it.unnamed ? closestName(it.name, products.filter((p) => !/timbre/i.test(p.name)), 0.6, it.unit) : null;
+        close = !existing && !it.unnamed ? closestName(it.name, products.filter((p) => !/timbre/i.test(p.name) && (!it.rawName || !productConflict({ name: it.rawName, unit: it.unit }, p))), 0.6, it.unit) : null;
       } catch {
         close = null;
       }

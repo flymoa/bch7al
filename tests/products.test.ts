@@ -99,6 +99,7 @@ async function main() {
   await assert.rejects(D.updateProduct(db, uht.id, 'حليب سنطرال', 'pièce'), /Nom déjà utilisé/);
   await assert.rejects(D.updateProduct(db, uht.id, 'Lait Centrale 1L', 'pièce'), /Nom déjà utilisé/);
   const totalsBefore = await D.listTrips(db);
+  const preMerge = await D.exportCsv(db);
   const survivor = await D.mergeProducts(db, uht, milk);
   assert.deepEqual(await D.listTrips(db), totalsBefore);
   assert.equal((await D.listPlan(db)).lines.length, 1);
@@ -107,6 +108,14 @@ async function main() {
   assert.ok((await D.listPlan(db)).lines[0].best);
   assert.equal(survivor, milk.id);
   assert.equal((await D.findProduct(db, 'lait uht 1l'))!.id, milk.id, 'merged name points at the survivor');
+  const recovery = adapter();
+  await D.onOpen(recovery);
+  await D.importCsv(recovery, preMerge.csv);
+  assert.notEqual((await D.findProduct(recovery, 'Lait UHT 1L'))!.id, (await D.findProduct(recovery, 'Lait Centrale 1L'))!.id);
+  assert.equal((await D.listPlan(recovery)).lines.length, 2);
+  assert.deepEqual((await D.listTrips(recovery)).map(x => x.total).sort(), totalsBefore.map(x => x.total).sort());
+  await assert.rejects(D.addAlias(db, 'Huile de table 1L', huile.id), /Contenances/);
+  await assert.rejects(D.updateProduct(db, huile.id, 'Huile de table 1L', 'pièce'), /Contenances/);
 
   // backup round trip keeps promo and aliases
   const { csv } = await D.exportCsv(db);

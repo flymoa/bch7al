@@ -18,4 +18,5 @@ jobs:
       - run: npx tsc --noEmit
       - run: npx expo lint
       - run: npm test
+      - run: npm run test:db-performance
       - run: npx tsx scripts/design-doc.ts --check
