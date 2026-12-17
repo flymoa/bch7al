@@ -2,7 +2,7 @@
 // fell, where the money went (ranked bars, never a donut) and your own inflation.
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { CountUp, FadeIn } from '@/components/motion';
 import { Bars, ChangeChip, Empty, Group, IconButton, PriceChip, Row, Screen, ScreenTitle, SectionHeader, Tile, openNewTrip, s as ui, t } from '@/components/ui';
 import { listMonths, monthRecap, monthStats, weekSpend, type MonthRecap, type MonthStats } from '@/db';
@@ -22,6 +22,7 @@ export default function Month() {
   const [stats, setStats] = useState<MonthStats | null>(null);
   const [recap, setRecap] = useState<MonthRecap | null>(null);
   const [weeks, setWeeks] = useState<number[]>([0, 0, 0, 0]);
+  const [loadError, setLoadError] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -29,14 +30,17 @@ export default function Month() {
       (async () => {
         const all = await listMonths(db);
         const shown = all.includes(month) || all.length === 0 ? month : all[0];
-        const [res, rec, w] = await Promise.all([monthStats(db, shown), monthRecap(db, shown), weekSpend(db, shown)]);
+        const res = await monthStats(db, shown);
         if (!alive) return;
+        const [rec, w] = await Promise.all([monthRecap(db, shown, res), weekSpend(db, shown)]);
+        if (!alive) return;
+        setLoadError(false);
         setMonths(all);
         setMonth(shown);
         setStats(res);
         setRecap(rec);
         setWeeks(w);
-      })();
+      })().catch(() => { if (alive) setLoadError(true); });
       return () => { alive = false; };
     }, [db, month]),
   );
@@ -51,7 +55,7 @@ export default function Month() {
       </Screen>
     );
   }
-  if (!stats || !recap || !months) return <Screen tab="month"><ScreenTitle title="Ton mois" /></Screen>;
+  if (!stats || !recap || !months || stats.month !== month) return <Screen tab="month"><ScreenTitle title="Ton mois" /><View style={st.pad}><ActivityIndicator color={colors.primary} /><Text style={t.meta}>{loadError ? 'Impossible de charger les données.' : 'Chargement de tes statistiques…'}</Text></View></Screen>;
 
   const i = months.indexOf(month);
   const older = months[i + 1];

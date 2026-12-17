@@ -1,12 +1,12 @@
 // Produits (tab): the whole price memory, search first. Each row: last price as the
 // hero, the price per kg / L when the pack size is known, a sparkline and the last move.
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
-import { FlatList, ScrollView, Text, View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, ScrollView, Text, View } from 'react-native';
 import { Icon } from '@/components/icon';
-import { ChangeChip, Empty, Field, Pill, Row, Screen, ScreenTitle, Sparkline, Tile, openNewTrip, t } from '@/components/ui';
-import { listProducts, recentPrices, type ProductRow } from '@/db';
-import { basePrice, money, pctChange, perUnit as per, plural } from '@/format';
+import { Button, ChangeChip, Empty, Field, Pill, Row, Screen, ScreenTitle, Sparkline, Tile, openNewTrip, t } from '@/components/ui';
+import { countCatalog, listProducts, recentPrices, type ProductRow } from '@/db';
+import { basePrice, money, perUnit as per, plural } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
 import { colors, sheet, useTheme } from '@/theme';
 import { radius, size, space } from '@/tokens';
@@ -29,36 +29,51 @@ export default function Products() {
   const [sparks, setSparks] = useState<Record<number, number[]>>({});
   const [failure, setFailure] = useState('');
 
-  useFocusEffect(
-    useCallback(() => {
-      let alive = true;
-      listProducts(db, search, sort === 'moves' ? 'recent' : sort)
-        .then(async (res) => {
-          if (!alive) return;
-          setFailure('');
-          setRows(res.filter((p) => !/timbre/i.test(p.name)));
-          const sp = await recentPrices(db).catch(() => ({}));
-          if (alive) setSparks(sp);
-        })
-        .catch((e) => alive && (setFailure(String((e as Error).message ?? e)), setRows([])));
-      return () => { alive = false; };
-    }, [db, search, sort]),
-  );
-
-  const shown = useMemo(() => {
-    if (!rows || sort !== 'moves') return rows ?? [];
-    return rows
-      .map((p) => ({ p, c: pctChange(p.prev_price, p.last_price) }))
-      .filter((x) => x.c !== null && x.c > 0.05)
-      .sort((a, b) => (b.c as number) - (a.c as number))
-      .map((x) => x.p);
-  }, [rows, sort]);
-
-  const nothingYet = rows !== null && rows.length === 0 && search.trim() === '' && !failure;
+  const PAGE = 60;
+  const [total, setTotal] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadedQuery, setLoadedQuery] = useState<{ search: string; sort: Sort } | null>(null);
+  const cursor = useRef(0);
+  const epoch = useRef(0);
+  const pending = useRef(false);
+  const fetchPage = useCallback(async (reset: boolean, generation: number) => {
+    if (pending.current && !reset) return;
+    pending.current = true;
+    setLoading(true);
+    const offset = reset ? 0 : cursor.current;
+    try {
+      const [res, count] = await Promise.all([
+        listProducts(db, search, sort, PAGE, offset),
+        reset ? countCatalog(db, search, sort) : Promise.resolve(null),
+      ]);
+      if (generation !== epoch.current) return;
+      cursor.current = offset + res.length;
+      if (count !== null) setTotal(count);
+      setFailure('');
+      const visible = res.filter(p => !/timbre/i.test(p.name));
+      setRows(old => reset ? visible : [...(old ?? []), ...visible.filter(item => !(old ?? []).some(previous => previous.id === item.id))]);
+      if (reset) setLoadedQuery({ search, sort });
+      const sp = await recentPrices(db, 8, visible.map(p=>p.id)).catch(() => ({}));
+      if (generation === epoch.current) setSparks(old => reset ? sp : {...old,...sp});
+    } catch (e) {
+      if (generation === epoch.current) setFailure(String((e as Error).message ?? e));
+    } finally {
+      if (generation === epoch.current) { pending.current = false; setLoading(false); }
+    }
+  }, [db, search, sort]);
+  useFocusEffect(useCallback(() => {
+    const generation = ++epoch.current;
+    pending.current = true;
+    const timer = setTimeout(() => { void fetchPage(true, generation); }, search.trim() ? 120 : 0);
+    return () => { clearTimeout(timer); ++epoch.current; pending.current = false; };
+  }, [fetchPage, search]));
+  const current = loadedQuery?.search === search && loadedQuery?.sort === sort;
+  const shown = current ? rows ?? [] : [];
+  const nothingYet = current && total === 0 && search.trim() === '' && sort !== 'moves' && !failure;
 
   return (
     <Screen tab="products">
-      <ScreenTitle title="Produits" meta={rows && !nothingYet ? plural(rows.length, 'produit', 'produits') : undefined} />
+      <ScreenTitle title="Produits" meta={current && total !== null && !nothingYet ? plural(total, 'produit', 'produits') : undefined} />
       {nothingYet ? (
         <View style={st.pad}>
           <Empty icon="products" darija="Walou hna" title="Aucun produit pour l'instant" text="Chaque article d'une course arrive ici, avec son prix dans chaque magasin." action={{ label: 'Nouvelle course', icon: 'plus', onPress: () => openNewTrip('manual') }} />
@@ -80,7 +95,10 @@ export default function Products() {
             contentContainerStyle={st.list}
             keyboardShouldPersistTaps="handled"
             initialNumToRender={14}
-            ListEmptyComponent={rows ? (
+            onEndReachedThreshold={0.6}
+            onEndReached={() => { if (current && !pending.current && total !== null && cursor.current < total) void fetchPage(false, epoch.current); }}
+            ListFooterComponent={loading ? <ActivityIndicator color={colors.primary} style={{ padding: space.md }} /> : failure ? <Button kind="outline" label="Réessayer" onPress={() => { void fetchPage(!current, epoch.current); }} /> : current && total !== null && cursor.current < total ? <Button kind="outline" label="Afficher plus" onPress={() => { void fetchPage(false, epoch.current); }} /> : undefined}
+            ListEmptyComponent={current && !loading ? (
               <Text style={[t.body, st.none]}>{failure ? `Erreur de lecture : ${failure}` : sort === 'moves' && !search ? "Aucun prix n'a monté à ton dernier achat. Mzyan." : `Aucun produit ne correspond à « ${search.trim()} ».`}</Text>
             ) : undefined}
             renderItem={({ item: p, index }) => {

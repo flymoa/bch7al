@@ -35,6 +35,7 @@ export default function Settings() {
   const db = useSQLiteContext();
   const [stats, setStats] = useState({ trips: 0, products: 0, items: 0 });
   const [busy, setBusy] = useState(false);
+  const [restoreProgress, setRestoreProgress] = useState<string | null>(null);
   const [budget, setBudget] = useState('');
   const [budgetSaved, setBudgetSaved] = useState('');
   const [visionKey, setVisionKey] = useState('');
@@ -160,12 +161,14 @@ export default function Settings() {
             onPress: async () => {
               setBusy(true);
               try {
-                const res = await importCsv(db, text);
+                setRestoreProgress('Préparation de la sauvegarde…');
+                const res = await importCsv(db, text, (done, total) => setRestoreProgress(done === total ? 'Vérification finale…' : `Restauration : ${done.toLocaleString('fr-FR')} / ${total.toLocaleString('fr-FR')}`));
                 await refresh();
                 Alert.alert('Sauvegarde restaurée', `${plural(res.trips, 'course', 'courses')} et ${plural(res.items, 'article', 'articles')}.`);
               } catch (e) {
                 Alert.alert('Fichier illisible', `Rien n'a été modifié. ${String((e as Error).message ?? e)}`);
               } finally {
+                setRestoreProgress(null);
                 setBusy(false);
               }
             },
@@ -200,6 +203,7 @@ export default function Settings() {
           <Text style={st.status}>{lastBackup ? `Dernière sauvegarde : ${longDate(lastBackup)}` : 'Aucune sauvegarde pour le moment'}</Text>
           <Button label="Sauvegarder mes courses" icon="export" onPress={doExport} disabled={busy} />
           <Button label="Restaurer une sauvegarde" icon="import" kind="outline" onPress={doImport} disabled={busy} />
+          {restoreProgress ? <Text style={t.meta} accessibilityLiveRegion="polite">{restoreProgress}</Text> : null}
           {hasMergeBackup ? <>
             <Button label="Exporter la sauvegarde avant fusion" icon="export" kind="outline" onPress={exportMergeBackup} disabled={busy} />
             <Text style={t.meta}>Dernier point de récupération local avant fusion. La restauration remplace les données actuelles ; sauvegarde-les d’abord.</Text>

@@ -98,6 +98,10 @@ async function main() {
   await assert.rejects(D.addAlias(db, 'حليب سنطرال', uht.id), /autre produit/);
   await assert.rejects(D.updateProduct(db, uht.id, 'حليب سنطرال', 'pièce'), /Nom déjà utilisé/);
   await assert.rejects(D.updateProduct(db, uht.id, 'Lait Centrale 1L', 'pièce'), /Nom déjà utilisé/);
+  assert.ok((await D.mergeCandidates(db,uht)).some(p=>p.id===milk.id));
+  assert.equal((await D.mergeCandidates(db,uht,'حليب'))[0]?.id,milk.id);
+  assert.equal((await D.mergeCandidates(db,uht,'Lait Centrale 1L'))[0]?.id,milk.id);
+  assert.ok(!(await D.mergeCandidates(db,uht,'huile')).length);
   const totalsBefore = await D.listTrips(db);
   const preMerge = await D.exportCsv(db);
   const survivor = await D.mergeProducts(db, uht, milk);

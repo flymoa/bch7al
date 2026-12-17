@@ -1,7 +1,7 @@
 // All database access lives here. Only type imports from expo-sqlite, so the
 // logic can be exercised in Node with any object exposing the same methods.
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { cleanName, hasArabicLetters, productKey, productConflict, parseCsv, parseNumber, toCsv, verdict, type Verdict } from './format';
+import { cleanName, hasArabicLetters, productKey, productConflict, similarity, parseCsv, parseNumber, toCsv, verdict, type Verdict } from './format';
 
 export type Db = SQLiteDatabase;
 
@@ -253,18 +253,46 @@ const PRODUCT_SELECT = `
       WHERE i.product_id = p.id ORDER BY t.date DESC, i.id DESC LIMIT 1 OFFSET 1) AS prev_price
   FROM products p`;
 
-export async function listProducts(db: Db, search = '', order: 'name' | 'frequent' | 'recent' = 'name', limit = 500): Promise<ProductRow[]> {
+type ProductOrder = 'name' | 'frequent' | 'recent' | 'moves';
+function catalogFilter(search: string) {
   const key = productKey(search);
-  const orderBy =
-    order === 'frequent' ? 'n DESC, p.name'
-    : order === 'recent' ? '(SELECT MAX(t.date) FROM items i JOIN trips t ON t.id = i.trip_id WHERE i.product_id = p.id) DESC, p.name'
-    : 'p.name COLLATE NOCASE';
-  if (!key) return db.getAllAsync<ProductRow>(`${PRODUCT_SELECT} ORDER BY ${orderBy} LIMIT ?`, [limit]);
   const pattern = '%' + key.replace(/[%_]/g, '') + '%';
-  return db.getAllAsync<ProductRow>(
-    `${PRODUCT_SELECT} WHERE p.key LIKE ? OR EXISTS (SELECT 1 FROM aliases a WHERE a.product_id = p.id AND a.key LIKE ? AND NOT EXISTS (SELECT 1 FROM products c WHERE c.key = a.key AND c.id <> p.id)) ORDER BY ${orderBy} LIMIT ?`,
-    [pattern, pattern, limit],
-  );
+  return key ? { sql: 'WHERE (p.key LIKE ? OR EXISTS (SELECT 1 FROM aliases a WHERE a.product_id = p.id AND a.key LIKE ? AND NOT EXISTS (SELECT 1 FROM products c WHERE c.key = a.key AND c.id <> p.id)))', args: [pattern, pattern] } : { sql: '', args: [] as string[] };
+}
+export async function listProducts(db: Db, search = '', order: ProductOrder = 'name', limit = 500, offset = 0): Promise<ProductRow[]> {
+  const filter = catalogFilter(search);
+  if (order === 'moves') {
+    return db.getAllAsync<ProductRow>(
+      `SELECT * FROM (${PRODUCT_SELECT} ${filter.sql}) WHERE prev_price > 0 AND (last_price-prev_price)*100.0/prev_price > 0.05 ORDER BY (last_price-prev_price)*100.0/prev_price DESC, id LIMIT ? OFFSET ?`,
+      [...filter.args, limit, offset]);
+  }
+  const orderBy = order === 'frequent' ? 'n DESC, p.name, p.id'
+    : order === 'recent' ? '(SELECT MAX(t.date) FROM items i JOIN trips t ON t.id = i.trip_id WHERE i.product_id = p.id) DESC, p.name, p.id'
+    : 'p.name COLLATE NOCASE, p.id';
+  return db.getAllAsync<ProductRow>(`${PRODUCT_SELECT} ${filter.sql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`, [...filter.args, limit, offset]);
+}
+export async function countCatalog(db: Db, search = '', order: ProductOrder = 'name'): Promise<number> {
+  const filter = catalogFilter(search);
+  const sql = order === 'moves'
+    ? `SELECT COUNT(*) AS n FROM (${PRODUCT_SELECT} ${filter.sql}) WHERE prev_price > 0 AND (last_price-prev_price)*100.0/prev_price > 0.05`
+    : `SELECT COUNT(*) AS n FROM products p ${filter.sql}`;
+  return (await db.getFirstAsync<{n:number}>(sql, filter.args))?.n ?? 0;
+}
+
+/** Suggestions are ranked over lightweight identity rows, never over the capped catalogue.
+ * A typed alias/name match is eligible even when similarity is low. Known conflicts are excluded.
+ */
+export async function mergeCandidates(db: Db, source: Pick<ProductRow,'id'|'name'|'unit'>, query = ''): Promise<ProductRow[]> {
+  const q = productKey(query);
+  const filter = catalogFilter(query);
+  const identities = await db.getAllAsync<{id:number;name:string;unit:string}>(
+    `SELECT p.id,p.name,p.unit FROM products p ${filter.sql} ${filter.sql ? 'AND' : 'WHERE'} p.id <> ? AND p.unit = ?`, [...filter.args, source.id, source.unit]);
+  const exact = q ? await findProduct(db, query) : null;
+  const ranked = identities.filter(p => !productConflict(source,p) && !STAMP_NAME.test(p.name))
+    .map(p => ({p, score: similarity(source.name,p.name), exact: exact?.id === p.id ? 1 : 0}))
+    .filter(x => q || x.score >= 0.45)
+    .sort((a,b) => b.exact-a.exact || b.score-a.score || a.p.name.localeCompare(b.p.name) || a.p.id-b.p.id).slice(0,8);
+  return (await Promise.all(ranked.map(x => getProduct(db,x.p.id)))).filter((p): p is ProductRow => p !== null);
 }
 
 export async function getProduct(db: Db, id: number): Promise<ProductRow | null> {
@@ -391,14 +419,15 @@ export async function findProduct(db: Db, name: string): Promise<ProductRow | nu
 }
 
 /** The last few prices of every product, oldest first, for the list sparklines. */
-export async function recentPrices(db: Db, per = 8): Promise<Record<number, number[]>> {
+export async function recentPrices(db: Db, per = 8, ids?: number[]): Promise<Record<number, number[]>> {
+  if (ids && !ids.length) return {};
   const rows = await db.getAllAsync<{ product_id: number; unit_price: number }>(
     `SELECT product_id, unit_price FROM (
        SELECT i.product_id, i.unit_price, t.date, i.id,
          ROW_NUMBER() OVER (PARTITION BY i.product_id ORDER BY t.date DESC, i.id DESC) AS rn
-       FROM items i JOIN trips t ON t.id = i.trip_id
+       FROM items i JOIN trips t ON t.id = i.trip_id ${ids ? 'WHERE i.product_id IN (' + ids.map(() => '?').join(',') + ')' : ''}
      ) WHERE rn <= ? ORDER BY date DESC, id DESC`,
-    [Math.max(0, Math.floor(per))],
+    [...(ids ?? []), Math.max(0, Math.floor(per))],
   );
   const out: Record<number, number[]> = {};
   for (const r of rows) {
@@ -593,7 +622,7 @@ export async function exportCsv(db: Db): Promise<{ csv: string; rows: number }> 
  * Restores a backup made by exportCsv. Replaces everything currently stored.
  * Nothing is changed if the file cannot be read in full.
  */
-export async function importCsv(db: Db, text: string): Promise<{ trips: number; items: number }> {
+export async function importCsv(db: Db, text: string, onProgress?: (done: number, total: number) => void): Promise<{ trips: number; items: number }> {
   const rows = parseCsv(text);
   if (rows.length < 2) throw new Error('Fichier vide');
   const head = rows[0].map((h) => h.trim().toLowerCase());
@@ -657,7 +686,36 @@ export async function importCsv(db: Db, text: string): Promise<{ trips: number; 
     await db.runAsync('DELETE FROM trips', []);
     await db.runAsync('DELETE FROM products', []);
     await db.runAsync('DELETE FROM stores', []);
-    for (const trip of trips.values()) await writeTrip(db, trip);
+    const storeIds = new Map<string, number>();
+    const productIds = new Map<string, number>();
+    let pending: (number | string)[][] = [];
+    let processed = 0;
+    const expected = [...trips.values()].reduce((n, trip) => n + trip.items.filter(it => !STAMP_NAME.test(it.name)).length, 0);
+    onProgress?.(0, expected);
+    const flush = async () => {
+      if (!pending.length) return;
+      const placeholders = pending.map(() => '(?,?,?,?,?)').join(',');
+      await db.runAsync('INSERT INTO items (trip_id, product_id, qty, unit_price, promo) VALUES ' + placeholders, pending.flat());
+      processed += pending.length;
+      pending = [];
+      if (processed % 1000 === 0 || processed === expected) onProgress?.(processed, expected);
+    };
+    for (const trip of trips.values()) {
+      const sk = productKey(trip.store);
+      let sid = storeIds.get(sk);
+      if (sid === undefined) { sid = await storeId(db, trip.store); storeIds.set(sk, sid); }
+      const inserted = await db.runAsync('INSERT INTO trips (store_id, date, stamp) VALUES (?,?,?)', [sid, trip.date, stampOf(trip)]);
+      for (const it of trip.items) {
+        if (STAMP_NAME.test(it.name)) continue;
+        const pk = JSON.stringify([productKey(it.name), it.unit]);
+        let pid = productIds.get(pk);
+        if (pid === undefined) { pid = await productId(db, it.name, it.unit); productIds.set(pk, pid); }
+        pending.push([inserted.lastInsertRowId, pid, it.qty, it.unitPrice, it.promo ? 1 : 0]);
+        if (pending.length >= 100) await flush();
+      }
+    }
+    await flush();
+    await dropUnusedProducts(db);
     if (listIncluded) {
       await db.runAsync('DELETE FROM list_items', []);
       for (const l of list) {
@@ -723,25 +781,25 @@ export async function monthStats(db: Db, month: string): Promise<MonthStats> {
   const byStore = await db.getAllAsync<StoreSpend>(
     `SELECT s.name AS store, SUM(i.qty * i.unit_price) AS total, COUNT(DISTINCT t.id) AS trips
      FROM items i JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id
-     WHERE substr(t.date, 1, 7) = ? GROUP BY s.id ORDER BY total DESC`,
+     WHERE t.date >= ?1 || '-01' AND t.date < ?1 || '-32' GROUP BY s.id ORDER BY total DESC`,
     [month],
   );
   const topProducts = await db.getAllAsync<ProductSpend>(
     `SELECT p.id, p.name, p.unit, SUM(i.qty * i.unit_price) AS total, SUM(i.qty) AS qty
      FROM items i JOIN trips t ON t.id = i.trip_id JOIN products p ON p.id = i.product_id
-     WHERE substr(t.date, 1, 7) = ? GROUP BY p.id ORDER BY total DESC LIMIT 5`,
+     WHERE t.date >= ?1 || '-01' AND t.date < ?1 || '-32' GROUP BY p.id ORDER BY total DESC LIMIT 5`,
     [month],
   );
   // For each product bought this month: latest price this month vs. latest price before the month started.
   const rows = await db.getAllAsync<{ id: number; name: string; unit: string; now: number; before: number | null; spend: number; qty: number }>(
     `SELECT p.id, p.name, p.unit,
        (SELECT i2.unit_price FROM items i2 JOIN trips t2 ON t2.id = i2.trip_id
-         WHERE i2.product_id = p.id AND substr(t2.date, 1, 7) = ?1 ORDER BY t2.date DESC, i2.id DESC LIMIT 1) AS now,
+         WHERE i2.product_id = p.id AND t2.date >= ?1 || '-01' AND t2.date < ?1 || '-32' ORDER BY t2.date DESC, i2.id DESC LIMIT 1) AS now,
        (SELECT i3.unit_price FROM items i3 JOIN trips t3 ON t3.id = i3.trip_id
          WHERE i3.product_id = p.id AND t3.date < ?1 || '-01' ORDER BY t3.date DESC, i3.id DESC LIMIT 1) AS before,
        SUM(i.qty * i.unit_price) AS spend, SUM(i.qty) AS qty
      FROM items i JOIN trips t ON t.id = i.trip_id JOIN products p ON p.id = i.product_id
-     WHERE substr(t.date, 1, 7) = ?1 GROUP BY p.id`,
+     WHERE t.date >= ?1 || '-01' AND t.date < ?1 || '-32' GROUP BY p.id`,
     [month],
   );
   const moves: PriceMove[] = rows
@@ -856,10 +914,12 @@ export async function listCount(db: Db): Promise<number> {
 export async function listPlan(db: Db): Promise<ListPlan> {
   const rows = await db.getAllAsync<ListRow & { key: string }>('SELECT id, name, key, done FROM list_items ORDER BY done, id', []);
   const prices = await db.getAllAsync<{ key: string; unit: string; store: string; price: number }>(
-    `SELECT l.key, p.unit, s.name AS store, i.unit_price AS price
+    `SELECT key, unit, store, price FROM (
+     SELECT l.key, p.unit, s.name AS store, i.unit_price AS price, t.date, i.id,
+       ROW_NUMBER() OVER (PARTITION BY l.id,s.id ORDER BY t.date DESC,i.id DESC) AS rn
      FROM list_items l JOIN products p ON p.id = COALESCE((SELECT id FROM products WHERE key = l.key), (SELECT product_id FROM aliases WHERE key = l.key))
      JOIN items i ON i.product_id = p.id JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id
-     ORDER BY t.date DESC, i.id DESC`,
+     ) WHERE rn = 1 ORDER BY date DESC,id DESC`,
     [],
   );
   const latest = new Map<string, { unit: string; prices: Record<string, number> }>();
@@ -905,12 +965,12 @@ export type MonthRecap = {
   inflation: number | null;
 };
 
-export async function monthRecap(db: Db, month: string): Promise<MonthRecap> {
-  const stats = await monthStats(db, month);
+export async function monthRecap(db: Db, month: string, computed?: MonthStats): Promise<MonthRecap> {
+  const stats = computed?.month === month ? computed : await monthStats(db, month);
   const sum = await monthSummary(db, month);
-  const bought = await db.getAllAsync<{ product_id: number; store: string; qty: number; unit_price: number }>(
-    `SELECT i.product_id, s.name AS store, i.qty, i.unit_price
-     FROM items i JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id WHERE substr(t.date, 1, 7) = ?`,
+  const bought = await db.getAllAsync<{ product_id: number; store: string; qty: number; spend: number }>(
+    `SELECT i.product_id, s.name AS store, SUM(i.qty) AS qty, SUM(i.qty*i.unit_price) AS spend
+     FROM items i JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id WHERE substr(t.date, 1, 7) = ? GROUP BY i.product_id, s.id`,
     [month],
   );
   const avgs = await db.getAllAsync<{ product_id: number; store: string; avg: number }>(
@@ -925,7 +985,7 @@ export async function monthRecap(db: Db, month: string): Promise<MonthRecap> {
     const others = (elsewhere.get(b.product_id) ?? []).filter((o) => o.store !== b.store);
     if (!others.length) continue;
     const ref = others.reduce((x, o) => x + o.avg, 0) / others.length;
-    saved.set(b.store, (saved.get(b.store) ?? 0) + (ref - b.unit_price) * b.qty);
+    saved.set(b.store, (saved.get(b.store) ?? 0) + ref * b.qty - b.spend);
   }
   const best = [...saved.entries()].sort((a, b) => b[1] - a[1])[0];
   const real = stats.moves.filter((m) => !/timbre/i.test(m.name));
