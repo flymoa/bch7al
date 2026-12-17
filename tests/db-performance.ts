@@ -30,6 +30,14 @@ async function main() {
     assert.equal((await time('exact_alias_ms',()=>D.findProduct(db,'libelle test 1')))?.id,1);
     assert.ok((await time('search_ms',()=>D.listProducts(db,'libelle test 1','recent',30))).length>0);
     assert.equal((await time('catalog_ms',()=>D.listProducts(db,'','recent',500))).length,Math.min(size,500));
+    const page1=await time('page1_ms',()=>D.listProducts(db,'','recent',60,0));
+    const page2=await time('page2_ms',()=>D.listProducts(db,'','recent',60,60));
+    assert.equal(new Set([...page1,...page2].map(p=>p.id)).size,Math.min(size,120));
+    assert.equal(await D.countCatalog(db),size);
+    const lastPage=await D.listProducts(db,'','name',60,Math.floor((size-1)/60)*60);
+    assert.equal(lastPage.length,(size-1)%60+1);
+    const targeted=await time('page_sparks_ms',()=>D.recentPrices(db,8,page1.map(p=>p.id)));
+    assert.equal(Object.keys(targeted).length,page1.length);
     const sparks=await time('sparks_ms',()=>D.recentPrices(db));
     assert.equal(Object.values(sparks).reduce((sum,arr)=>sum+arr.length,0),Math.min(n,size*8));
     assert.equal((await time('month_ms',()=>D.monthSummary(db,'2026-11'))).total,n*10);
@@ -37,7 +45,7 @@ async function main() {
     assert.equal((await time('list_ms',()=>D.listPlan(db))).lines[0].best?.price,10);
     assert.equal((await time('save_ms',()=>D.saveTrip(db,{store:'Test',date:'2026-12-01',items:[{name:'Produit test 1',unit:'pièce',qty:2,unitPrice:11}]})))>0,true);
     // Full backup/restore on a representative 10k-row fixture (larger scenarios benchmark hot paths).
-    if(n===10000){const backup=await time('export_ms',()=>D.exportCsv(db));assert.equal(backup.rows,n+1);await time('restore_ms',()=>D.importCsv(db,backup.csv));assert.equal((await D.counts(db)).items,n+1);assert.equal((await D.findProduct(db,'libelle test 1'))?.name,'Produit test 1');}
+    if(n===10000 || n===50000){const backup=await time('export_ms',()=>D.exportCsv(db));assert.equal(backup.rows,n+1);await time('restore_ms',()=>D.importCsv(db,backup.csv));assert.equal((await D.counts(db)).items,n+1);assert.equal((await D.findProduct(db,'libelle test 1'))?.name,'Produit test 1');}
     console.log(JSON.stringify({syntheticPurchaseRows:n, ...results}));
     raw.close();
   }

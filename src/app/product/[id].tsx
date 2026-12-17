@@ -1,13 +1,13 @@
 // One product's price memory: last price and verdict, the step chart with the usual-price
 // band, the price in each store, every purchase, and its other spellings (aliases).
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { Alert } from '@/alert';
 import { FadeIn } from '@/components/motion';
 import { showToast } from '@/components/toast';
 import { Button, Empty, Field, Group, IconButton, Pill, PriceChip, Row, Screen, SectionHeader, StepChart, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
-import { addListItem, findProduct, getProduct, listAliases, mergeProducts, productHistory, removeAlias, updateProduct, type HistoryRow, type ProductRow } from '@/db';
+import { addListItem, getProduct, listAliases, mergeCandidates, mergeProducts, productHistory, removeAlias, updateProduct, type HistoryRow, type ProductRow } from '@/db';
 import { basePrice, money, perUnit, plural, productConflict, productKey, shortDate, verdict } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
 import { bubble, colors, price as pc, sheet, text, UNITS, useTheme } from '@/theme';
@@ -29,6 +29,9 @@ export default function ProductDetail() {
   const [unit, setUnit] = useState<string>(UNITS[0]);
   const [mode, setMode] = useState<'rename' | 'merge'>('rename');
   const [mergeName, setMergeName] = useState('');
+  const [candidates, setCandidates] = useState<ProductRow[]>([]);
+  const [candidateBusy, setCandidateBusy] = useState(false);
+  const [candidateError, setCandidateError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [chartW, setChartW] = useState(0);
 
@@ -43,6 +46,18 @@ export default function ProductDetail() {
     }
   }, [db, productId]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  useEffect(() => {
+    if (!editing || mode !== 'merge' || !product) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      setCandidateBusy(true); setCandidateError(false);
+      mergeCandidates(db, product, mergeName).then(rows => { if (alive) setCandidates(rows); })
+        .catch(() => { if (alive) { setCandidates([]); setCandidateError(true); } })
+        .finally(() => { if (alive) setCandidateBusy(false); });
+    }, 120);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [db, editing, mode, product, mergeName]);
 
   if (product === undefined) return <Screen><TopBar /></Screen>;
   if (product === null || history.length === 0) {
@@ -69,7 +84,7 @@ export default function ProductDetail() {
   for (const h of history) latestByStore.set(h.store, h);
   const stores = [...latestByStore.values()].sort((a, b) => a.unit_price - b.unit_price);
 
-  const startEdit = () => { setName(product.name); setUnit(product.unit); setMode('rename'); setMergeName(''); setEditing(true); };
+  const startEdit = () => { setName(product.name); setUnit(product.unit); setMode('rename'); setMergeName(''); setCandidates([]); setCandidateError(false); setEditing(true); };
   const saveEdit = async () => {
     if (!productKey(name)) return Alert.alert('Nom manquant', 'Écris le nom du produit.');
     setBusy(true);
@@ -81,11 +96,10 @@ export default function ProductDetail() {
       Alert.alert('La modification a échoué', String((e as Error).message ?? e));
     } finally { setBusy(false); }
   };
-  const previewMerge = async () => {
-    if (!productKey(mergeName)) return Alert.alert('Nom manquant', 'Écris le nom exact du produit à conserver.');
+  const previewMerge = async (candidate: ProductRow) => {
     setBusy(true);
     try {
-      const target = await findProduct(db, mergeName);
+      const target = await getProduct(db, candidate.id);
       if (!target || target.id === product.id) return Alert.alert('Produit introuvable', 'Choisis un autre produit existant.');
       const conflict = productConflict(product, target);
       if (conflict) return Alert.alert('Fusion impossible', conflict);
@@ -114,7 +128,7 @@ export default function ProductDetail() {
           <View style={st.edit}>
             <View style={st.wrap}>
               <Pill label="Renommer" active={mode === 'rename'} onPress={() => { if (!busy) setMode('rename'); }} />
-              <Pill label="Fusionner" active={mode === 'merge'} onPress={() => { if (!busy) setMode('merge'); }} />
+              <Pill label="Fusionner" active={mode === 'merge'} onPress={() => { if (!busy) { setCandidates([]); setCandidateBusy(true); setMode('merge'); } }} />
             </View>
             {mode === 'rename' ? <>
               <Text style={t.label}>NOM DU PRODUIT</Text>
@@ -125,9 +139,22 @@ export default function ProductDetail() {
               <Button label="Enregistrer" icon="check" onPress={saveEdit} disabled={busy} />
             </> : <>
               <Text style={t.label}>PRODUIT À CONSERVER</Text>
-              <Field accessibilityLabel="Nom exact du produit à conserver" value={mergeName} onChangeText={setMergeName} placeholder="Nom du produit existant" />
-              <Text style={t.body}>Fusionne uniquement deux produits identiques. Les unités et formats connus doivent être compatibles.</Text>
-              <Button label="Vérifier la fusion" icon="merge" onPress={previewMerge} disabled={busy} />
+              <Field accessibilityLabel="Chercher le produit à conserver" value={mergeName} onChangeText={value => { setMergeName(value); setCandidates([]); setCandidateBusy(true); }} placeholder="Chercher un produit…" />
+              <Text style={t.meta}>{mergeName.trim() ? 'RÉSULTATS COMPATIBLES' : 'PRODUITS SIMILAIRES'}</Text>
+              {candidateBusy ? <ActivityIndicator color={colors.primary} /> : candidates.length ? (
+                <Group>
+                  {candidates.map((candidate,i) => (
+                    <Pressable key={candidate.id} accessibilityRole="button" accessibilityLabel={`Fusionner avec ${candidate.name}`} disabled={busy} onPress={() => previewMerge(candidate)} style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, padding: space.md, minHeight: size.touch, borderTopWidth: i ? 1 : 0, borderColor: colors.bg }}>
+                      <View style={ui.flex}>
+                        <Text style={t.body} numberOfLines={2}>{candidate.name}</Text>
+                        <Text style={t.meta} numberOfLines={1}>{plural(candidate.n, 'achat', 'achats')} · {candidate.unit}</Text>
+                      </View>
+                      <Text style={t.meta}>Choisir</Text>
+                    </Pressable>
+                  ))}
+                </Group>
+              ) : <Text style={t.meta}>{candidateError ? 'Recherche indisponible. Réessaie.' : 'Aucun produit compatible trouvé. Essaie une partie du nom ou un alias.'}</Text>}
+              <Text style={t.meta}>Vérifie qu’il s’agit du même produit avant de confirmer. Aucun regroupement automatique.</Text>
             </>}
           </View>
         ) : (

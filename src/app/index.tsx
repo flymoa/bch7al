@@ -2,12 +2,12 @@
 // the last trips, and what moved. One primary action (the + in the bar).
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { Mark } from '@/components/brand';
 import { Icon } from '@/components/icon';
 import { CountUp, FadeIn } from '@/components/motion';
 import { ChangeChip, Empty, Group, IconButton, Notice, PriceChip, Row, Screen, SectionHeader, Tile, openNewTrip, s as ui, t } from '@/components/ui';
-import { getPref, listCount, listTrips, monthStats, previousMonth, type MonthStats, type TripRow } from '@/db';
+import { getPref, listCount, listTrips, monthStats, monthSummary, previousMonth, type MonthStats, type TripRow } from '@/db';
 import { addDays, currentMonth, longDate, money, moneyShort, monthLabel, pct, pctChange, plural, todayIso } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
 import { bubble, colors, sheet, text, useTheme } from '@/theme';
@@ -22,6 +22,7 @@ export default function Home() {
   const [toBuy, setToBuy] = useState(0);
   const [needBackup, setNeedBackup] = useState(false);
   const [recap, setRecap] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -34,9 +35,10 @@ export default function Home() {
           getPref(db, 'budget'),
           listCount(db),
           getPref(db, 'lastBackup'),
-          monthStats(db, last),
+          new Date().getDate() <= 7 ? monthSummary(db, last) : Promise.resolve({ trips: 0 }),
         ]);
         if (!alive) return;
+        setLoadError(false);
         setStats(st);
         setTrips(lastTrips);
         setBudget(b && Number(b) > 0 ? Number(b) : null);
@@ -44,7 +46,7 @@ export default function Home() {
         // Data lives only on the phone: nudge after 30 days without a backup (or 3 trips and none).
         setNeedBackup(saved ? addDays(saved, 30) < todayIso() : lastTrips.length >= 3);
         setRecap(new Date().getDate() <= 7 && before.trips > 0 ? last : null);
-      })();
+      })().catch(() => { if (alive) setLoadError(true); });
       return () => { alive = false; };
     }, [db]),
   );
@@ -117,7 +119,7 @@ export default function Home() {
               ) : null}
             </Pressable>
           </FadeIn>
-        ) : null}
+        ) : <View style={st.hero}><ActivityIndicator color={colors.onHero} /><Text style={st.heroMetaText}>{loadError ? 'Impossible de charger les données.' : 'Chargement de tes courses…'}</Text></View>}
 
         {needBackup ? <Notice icon="export" text="Sauvegarde tes courses : elles ne sont que sur ce téléphone" onPress={() => router.push('/settings')} /> : null}
         {recap ? <Notice icon="month" text={`Ton mois de ${monthLabel(recap).replace(/ \d{4}$/, '').toLowerCase()} est prêt`} onPress={() => router.replace(`/month?month=${recap}`)} /> : null}

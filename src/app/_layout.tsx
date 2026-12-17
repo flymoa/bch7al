@@ -63,7 +63,7 @@ export default function RootLayout() {
 
   if (!fontsReady) return <View style={{ flex: 1, backgroundColor: brand.night }} />;
 
-  const tab = { animation: 'none' as const };
+  const tab = { animation: 'fade' as const };
   return (
     <ThemeContext.Provider value={theme}>
       <SafeAreaProvider>
