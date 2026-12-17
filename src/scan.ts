@@ -48,7 +48,9 @@ export async function readPhoto(asset: Photo, geminiKey?: string | null, geminiM
     const status = (e as { status?: number }).status;
     const warning = status === 429
       ? 'Quota Gemini atteint. Réessaie plus tard ou saisis le ticket à la main.'
-      : status === 403
+      : status === 503 || status === 502 || status === 504 || /high demand|overload|temporarily unavailable/i.test(msg)
+      ? 'Le service de lecture est temporairement indisponible. Réessaie dans quelques instants.'
+      : status === 401 || status === 403
       ? 'Accès Gemini refusé. Vérifie la clé et les quotas dans Google AI Studio.'
       : /abort/i.test(msg) || (e as Error).name === 'AbortError'
       ? 'Gemini a mis trop de temps à répondre. Réessaie.'

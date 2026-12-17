@@ -6,6 +6,8 @@ export type ReceiptItem = {
   name: string;
   /** Original receipt spelling when Gemini returns a normalized French name. */
   rawName?: string;
+  /** Retail item code, never part of the displayed product name. */
+  productCode?: string;
   qty: number;
   unitPrice: number;
   unit: 'pièce' | 'kg';

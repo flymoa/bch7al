@@ -270,6 +270,30 @@ async function main() {
   ] }), /Produit modifié/);
   assert.equal((await D.counts(ndb)).trips, 2, 'failed normalization rolls back the trip');
 
+  // User-confirmed commercial names preserve the same ID and all price history.
+  const commercial = (await D.findProduct(ndb, 'Champignons noirs'))!;
+  const confirmed = await D.saveTrip(ndb, { store: 'Soufi', date: '2026-11-04', items: [
+    { name: 'Champignons noirs séchés', unit: 'kg', qty: 0.5, unitPrice: 22, normalizeFrom: { id: commercial.id, name: commercial.name, confirmed: true }, confirmedReceiptAlias: 'فطر اسود مجفف' },
+    { name: 'Nouilles chinoises 250 g', unit: 'pièce', qty: 2, unitPrice: 9, confirmedReceiptAlias: 'شعرية صنية 250 غ' },
+  ] });
+  assert.equal((await D.findProduct(ndb, 'Champignons noirs séchés'))!.id, commercial.id);
+  assert.equal((await D.findProduct(ndb, 'فطر اسود مجفف'))!.id, commercial.id);
+  assert.equal((await D.findProduct(ndb, 'Champignons noirs'))!.id, commercial.id);
+  assert.equal((await D.getProduct(ndb, commercial.id))!.n, 4);
+  assert.equal((await D.getTrip(ndb, confirmed))!.trip.total, 29);
+  assert.equal((await D.findProduct(ndb, 'شعرية صنية 250 غ'))!.name, 'Nouilles chinoises 250 g');
+  await assert.rejects(D.saveTrip(ndb, { store: 'Soufi', date: '2026-11-05', items: [
+    { name: 'Tomates', unit: 'kg', qty: 1, unitPrice: 8, normalizeFrom: { id: commercial.id, name: 'Champignons noirs séchés', confirmed: true } },
+  ] }), /autre produit/);
+  assert.equal((await D.counts(ndb)).trips, 3);
+  assert.equal((await D.findProduct(ndb, 'Tomates'))!.id, frenchTomato.id);
+  assert.equal((await D.findProduct(ndb, 'Champignons noirs séchés'))!.id, commercial.id);
+  await assert.rejects(D.saveTrip(ndb, { store: 'Soufi', date: '2026-11-05', items: [
+    { name: 'Nouilles autre marque 250 g', unit: 'pièce', qty: 1, unitPrice: 7, confirmedReceiptAlias: 'شعرية صنية 250 غ' },
+  ] }), /libellé du ticket appartient/);
+  assert.equal(await D.findProduct(ndb, 'Nouilles autre marque 250 g'), null);
+  assert.equal((await D.counts(ndb)).trips, 3);
+
   console.log('All database checks passed.');
 }
 

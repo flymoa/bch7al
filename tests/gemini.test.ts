@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { GEMINI_MODELS, geminiRead, geminiText, geminiToReceipt } from '../src/gemini';
 import { hasArabicLetters } from '../src/format';
+import { productSearchUrl, receiptProductCode, searchableBarcode } from '../src/product-search';
 
 const reply = (text: string) => ({ status: 'completed', steps: [{ type: 'thought' }, { type: 'model_output', content: [{ type: 'text', text }] }] });
 
@@ -232,6 +233,23 @@ const alternativeName = geminiToReceipt(JSON.stringify({items: [
 ]}));
 assert.equal(alternativeName.items[0].name, 'Crème fraîche');
 assert.equal(alternativeName.items[0].rawName, 'كريم فريش');
+// Product codes are separate metadata; names and amounts remain unchanged.
+const codeReceipt = geminiToReceipt(JSON.stringify({ store: 'Carrefour Market', total: 3.95, items: [
+  { n: '(1)7622202376115 CHEWING GUM ORIGINAL', f: 'Chewing-gum original', c: '7622202376115', q: 1, k: false, p: null, t: 3.95 },
+] }));
+assert.equal(codeReceipt.items[0].name, 'Chewing-gum original');
+assert.equal(codeReceipt.items[0].rawName, 'CHEWING GUM ORIGINAL');
+assert.equal(codeReceipt.items[0].productCode, '7622202376115');
+assert.equal(codeReceipt.items[0].unitPrice, 3.95);
+assert.equal(receiptProductCode(null, '(4)2303641 CHAMPIGNON'), '2303641');
+assert.equal(receiptProductCode(null, '500 G Riz'), undefined);
+assert.equal(searchableBarcode('4006381333931'), true);
+assert.equal(searchableBarcode('2303641'), false);
+assert.equal(searchableBarcode('4006381333932'), false);
+assert.equal(new URL(productSearchUrl('شعرية صنية 250 غ', 'Soufi')).searchParams.get('q'), 'شعرية صنية 250 غ Soufi Maroc');
+assert.ok(new URL(productSearchUrl('Lait', 'Carrefour', '4006381333931')).searchParams.get('q')?.includes('4006381333931'));
+assert.ok(!new URL(productSearchUrl('Champignon', 'Carrefour', '2303641')).searchParams.get('q')?.includes('2303641'));
+
 // Network behavior: mocked API responses, no real key or quota required.
 async function testGeminiFallback() {
   const originalFetch = globalThis.fetch;
@@ -255,19 +273,70 @@ async function testGeminiFallback() {
       seen.push(JSON.parse(String(init?.body)).model);
       return seen.length === 1 ? success({ items: [{ n: '', f: null, q: 1, k: false, p: null, t: 18 }] }) : success(good);
     };
-    assert.equal((await geminiRead('test', 'image/jpeg', 'test-key')).model, GEMINI_MODELS[1]);
+    assert.equal((await geminiRead('test', 'image/jpeg', 'test-key-unnamed')).model, GEMINI_MODELS[1]);
     assert.equal(seen.length, 2);
     globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: 'Quota' } }), { status: 429 });
-    await assert.rejects(geminiRead('test', 'image/jpeg', 'test-key'), /Quota/);
+    await assert.rejects(geminiRead('test', 'image/jpeg', 'test-key-quota'), /Quota/);
     globalThis.fetch = async () => success({ items: [{ n: '', q: 1, t: 18 }] });
-    await assert.rejects(geminiRead('test', 'image/jpeg', 'test-key'), /noms/);
+    await assert.rejects(geminiRead('test', 'image/jpeg', 'test-key-no-names'), /noms/);
     seen.length = 0;
     globalThis.fetch = async (_url, init) => {
       seen.push(JSON.parse(String(init?.body)).model);
       return seen.length === 1 ? new Response(JSON.stringify({ error: { message: 'Overloaded' } }), { status: 503 }) : success(good);
     };
-    assert.equal((await geminiRead('test', 'image/jpeg', 'test-key', 'unapproved-paid-model')).model, GEMINI_MODELS[1]);
+    assert.equal((await geminiRead('test', 'image/jpeg', 'test-key-overloaded', 'unapproved-paid-model')).model, GEMINI_MODELS[1]);
     assert.deepEqual(seen, GEMINI_MODELS.slice(0, 2));
+    // Overload with an unexpected 400 must skip format retries, then try the next model.
+    seen.length = 0;
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)); seen.push(body.model);
+      return seen.length === 1 ? new Response(JSON.stringify({ error: { message: 'currently experiencing high demand' } }), { status: 400 }) : success(good);
+    };
+    const preferred = GEMINI_MODELS[1];
+    assert.equal((await geminiRead('test', 'image/jpeg', 'test-key-demand', preferred)).model, GEMINI_MODELS[0]);
+    assert.deepEqual(seen, [preferred, GEMINI_MODELS[0]]);
+    seen.length = 0;
+    globalThis.fetch = async (_url, init) => { seen.push(JSON.parse(String(init?.body)).model); return success(good); };
+    await geminiRead('test', 'image/jpeg', 'test-key-demand', preferred);
+    assert.equal(seen[0], GEMINI_MODELS[0], 'cooldown deprioritizes a previously busy model');
+    // Error embedded in a successful HTTP response must also trigger model failover.
+    seen.length = 0;
+    globalThis.fetch = async (_url, init) => {
+      seen.push(JSON.parse(String(init?.body)).model);
+      return seen.length === 1 ? new Response(JSON.stringify({ error: { code: 503, message: 'High demand' } }), { status: 200 }) : success(good);
+    };
+    assert.equal((await geminiRead('test', 'image/jpeg', 'test-key-body-error')).model, GEMINI_MODELS[1]);
+    assert.deepEqual(seen, GEMINI_MODELS.slice(0, 2));
+    seen.length = 0;
+    globalThis.fetch = async (_url, init) => {
+      seen.push(JSON.parse(String(init?.body)).model);
+      return new Response(JSON.stringify({ error: { message: 'high demand' } }), { status: 503 });
+    };
+    await assert.rejects(geminiRead('test', 'image/jpeg', 'test-key-all-busy'), /temporairement indisponible/);
+    assert.deepEqual(seen, GEMINI_MODELS);
+    seen.length = 0;
+    globalThis.fetch = async (_url, init) => {
+      seen.push(JSON.parse(String(init?.body)).model);
+      return new Response(JSON.stringify({ error: { message: 'API key invalid' } }), { status: 401 });
+    };
+    await assert.rejects(geminiRead('test', 'image/jpeg', 'test-key-invalid'), /API key invalid/);
+    assert.equal(seen.length, 1);
+    const realNow = Date.now;
+    let now = realNow();
+    try {
+      Date.now = () => now;
+      seen.length = 0;
+      globalThis.fetch = async (_url, init) => {
+        seen.push(JSON.parse(String(init?.body)).model);
+        if (seen.length < 3) {
+          now += 22000;
+          const error = new Error('Timeout'); error.name = 'AbortError'; throw error;
+        }
+        return success(good);
+      };
+      assert.equal((await geminiRead('test', 'image/jpeg', 'test-key-slow')).model, GEMINI_MODELS[2]);
+      assert.deepEqual(seen, GEMINI_MODELS);
+    } finally { Date.now = realNow; }
   } finally { globalThis.fetch = originalFetch; }
 }
 testGeminiFallback().then(() => console.log('gemini: ok')).catch(e => { console.error(e); process.exitCode = 1; });
