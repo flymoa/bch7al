@@ -3,6 +3,8 @@
 // lines don't add up, a retry card when Gemini fails, and « Même produit que … ? » for
 // receipt spellings close to a known product (the answer is remembered as an alias).
 import { router, useLocalSearchParams } from 'expo-router';
+import * as Linking from 'expo-linking';
+import { productSearchUrl } from '@/product-search';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ScrollViewInstance, TextInputInstance } from 'react-native';
@@ -27,7 +29,10 @@ type Line = {
   raw?: string;
   /** Original printed label for the receipt review, independent of alias matching. */
   receiptName?: string;
-  normalizeFrom?: { id: number; name: string };
+  productCode?: string;
+  matchedProduct?: { id: number; name: string };
+  confirmedReceiptAlias?: string;
+  normalizeFrom?: { id: number; name: string; confirmed?: boolean };
   nameConflict?: boolean;
   /** a known product this receipt spelling looks like */
   suggest?: { name: string; unit: string; avg: number | null };
@@ -52,6 +57,8 @@ export default function TripForm() {
   const [otherStore, setOtherStore] = useState(false);
   const [date, setDate] = useState(todayIso());
   const [items, setItems] = useState<Line[]>([]);
+  const [lookup, setLookup] = useState<{ id: number; name: string } | null>(null);
+  const [lookupBusy, setLookupBusy] = useState(false);
   /** Droit de timbre: a tax on cash payments, kept on the trip, never a product. */
   const [stampText, setStampText] = useState('');
   const stampValue = parseNumber(stampText);
@@ -150,7 +157,7 @@ export default function TripForm() {
     if (editingScan && productKey(editingScan.name) === productKey(clean) && editingScan.unit === shownUnit) {
       upsert({ ...editingScan, name: clean, qty: computed.qty, unitPrice: computed.unitPrice }, false);
     } else {
-      upsert({ name: match ? match.name : clean, unit: shownUnit, qty: computed.qty, unitPrice: computed.unitPrice, last: editId || !sameUnit ? null : match?.avg_price ?? null, known: !!match, receiptName: editingScan?.receiptName }, !editingScan);
+      upsert({ name: match ? match.name : clean, unit: shownUnit, qty: computed.qty, unitPrice: computed.unitPrice, last: editId || !sameUnit ? null : match?.avg_price ?? null, known: !!match, receiptName: editingScan?.receiptName, productCode: editingScan?.productCode }, !editingScan);
     }
     resetForm();
     nameRef.current?.focus();
@@ -171,7 +178,7 @@ export default function TripForm() {
       const next = Math.round((it.qty + direction * stepFor(it.unit)) * 1000) / 1000;
       return next <= 0 ? [] : [{ ...it, qty: next }];
     }));
-  const removeLine = (id: number) => setItems((cur) => cur.filter((x) => x.id !== id));
+  const removeLine = (id: number) => { setItems((cur) => cur.filter((x) => x.id !== id)); setLookup(cur => cur?.id === id ? null : cur); };
 
   /** Moves a basket line back into the form so its price, quantity or unit can be corrected. */
   const editLine = (it: Line) => {
@@ -192,6 +199,48 @@ export default function TripForm() {
     if (!it.suggest) return;
     const same = it.suggest.unit === it.unit;
     update(it.id, { name: it.suggest.name, raw: it.raw ?? it.name, known: true, last: editId || !same ? null : it.suggest.avg, suggest: undefined });
+  };
+
+  // Explicit, user-initiated search. No Gemini request and no receipt photo is sent.
+  const openLookup = async (it: Line) => {
+    setLookup({ id: it.id, name: it.name });
+    try {
+      await Linking.openURL(productSearchUrl(it.receiptName ?? it.name, store, it.productCode));
+    } catch {
+      Alert.alert('Recherche indisponible', 'Impossible d’ouvrir le navigateur. Tu peux toujours corriger le nom ci-dessous.');
+    }
+  };
+  const confirmLookup = async (it: Line, proposed: string) => {
+    const clean = cleanName(proposed);
+    if (!productKey(clean) || /t[il1]mbre/i.test(clean)) {
+      Alert.alert('Nom invalide', 'Saisis le nom commercial du produit.'); return;
+    }
+    setLookupBusy(true);
+    try {
+      const target = await findProduct(db, clean);
+      // A known line retains its identity; an unknown line may be linked to a known
+      // product only by this explicit user confirmation and with matching units.
+      const origin = it.normalizeFrom ?? it.matchedProduct;
+      const original = origin ? await findProduct(db, origin.name) : null;
+      if (origin && (!original || original.id !== origin.id || original.unit !== it.unit)) {
+        Alert.alert('Produit modifié', 'Vérifie ce produit avant de changer son nom.'); return;
+      }
+      if (target && (target.unit !== it.unit || (original && target.id !== original.id))) {
+        Alert.alert('Nom déjà utilisé', 'Un autre produit utilise ce nom. Les historiques ne seront pas fusionnés.'); return;
+      }
+      const displayName = original ? clean : (target?.name ?? clean);
+      update(it.id, {
+        name: displayName, unnamed: false, known: !!(original || target),
+        last: editId ? null : (original ?? target)?.avg_price ?? null,
+        normalizeFrom: original ? { id: original.id, name: original.name, confirmed: true } : undefined,
+        matchedProduct: original ?? target ?? undefined,
+        confirmedReceiptAlias: it.receiptName,
+        raw: undefined, nameConflict: false, suggest: undefined,
+      });
+      setLookup(null);
+    } catch {
+      Alert.alert('Nom non enregistré', 'Réessaie avant d’enregistrer la course.');
+    } finally { setLookupBusy(false); }
   };
 
   const total = items.reduce((sum, it) => sum + it.qty * it.unitPrice, 0) + stamp;
@@ -253,6 +302,8 @@ export default function TripForm() {
         last: editId ? null : existing?.avg_price ?? null, known: !!existing, scanned: true, unnamed: it.unnamed,
         raw: !otherUnit && it.rawName && productKey(it.rawName) !== productKey(lineName) ? it.rawName : undefined,
         receiptName: it.unnamed ? undefined : (it.rawName ?? it.name),
+        productCode: it.productCode,
+        matchedProduct: existing && existing.unit === it.unit ? { id: existing.id, name: existing.name } : undefined,
         normalizeFrom, nameConflict,
         suggest: close ? { name: close.name, unit: close.unit, avg: close.avg_price } : undefined,
       });
@@ -290,6 +341,7 @@ export default function TripForm() {
 
   const runScan = async (source: 'camera' | 'gallery' | 'photo' | 'retry') => {
     setError('');
+    setLookup(null);
     setScanning(true);
     try {
       const key = await getPref(db, 'geminiKey');
@@ -327,7 +379,7 @@ export default function TripForm() {
     setSaving(true);
     try {
       await setPref(db, 'lastStore', cleanName(store));
-      await saveTrip(db, { id: editId, store, date, stamp, items: items.map((it) => ({ name: it.name, unit: it.unit, qty: it.qty, unitPrice: it.unitPrice, promo: it.promo, normalizeFrom: it.normalizeFrom })) });
+      await saveTrip(db, { id: editId, store, date, stamp, items: items.map((it) => ({ name: it.name, unit: it.unit, qty: it.qty, unitPrice: it.unitPrice, promo: it.promo, normalizeFrom: it.normalizeFrom, confirmedReceiptAlias: it.confirmedReceiptAlias })) });
       for (const it of items) {
         if (!it.raw || it.normalizeFrom) continue; // the transactional rename already preserves the original alias
         // Remembering a spelling is a bonus: the trip is already saved if this fails.
@@ -561,11 +613,22 @@ export default function TripForm() {
                           </View>
                           <Pill label="Promo" icon="promo" active={!!it.promo} onPress={() => update(it.id, { promo: !it.promo })} />
                           <View style={st.lineTools}>
+                            {it.receiptName ? <IconButton icon="search" label={`Rechercher le nom commercial de ${it.name}`} onPress={() => openLookup(it)} disabled={scanning || saving || lookupBusy} /> : null}
                             <IconButton icon="edit" label={`Modifier ${it.name}`} onPress={() => editLine(it)} />
                             <IconButton icon="delete" label={`Supprimer ${it.name}`} tone="danger" onPress={() => removeLine(it.id)} />
                           </View>
                         </View>
                       )}
+                      {lookup?.id === it.id ? (
+                        <View style={st.lookup}>
+                          <Text style={t.meta}>Vérifie le produit dans le navigateur, puis confirme son nom commercial. Le prix et la quantité restent inchangés.</Text>
+                          <Field accessibilityLabel="Nom commercial confirmé" value={lookup.name} onChangeText={name => setLookup(cur => cur?.id === it.id ? { ...cur, name } : cur)} placeholder="Nom commercial exact" />
+                          <View style={st.wrap}>
+                            <Button compact kind="primary" label="Confirmer" disabled={lookupBusy || saving || scanning} onPress={() => confirmLookup(it, lookup.name)} />
+                            <Button compact kind="quiet" label="Annuler" disabled={lookupBusy} onPress={() => setLookup(null)} />
+                          </View>
+                        </View>
+                      ) : null}
                     </View>
                   </Pop>
                 );
@@ -597,7 +660,7 @@ export default function TripForm() {
             <Text style={t.meta}>{cleanName(store) ? `Total chez ${cleanName(store)}` : 'Total'}</Text>
             <Text style={st.total}>{money(total)}<Text style={t.unit}>{' '}DH</Text></Text>
           </View>
-          <Button label={saving ? 'Enregistrement…' : editId ? 'Enregistrer les changements' : 'Enregistrer la course'} icon="check" onPress={save} disabled={saving || scanning} />
+          <Button label={saving ? 'Enregistrement…' : editId ? 'Enregistrer les changements' : 'Enregistrer la course'} icon="check" onPress={save} disabled={saving || scanning || lookupBusy} />
         </View>
       </KeyboardAvoidingView>
       <DateSheet visible={calendarOpen} value={date} onClose={() => setCalendarOpen(false)} onPick={setDate} />
@@ -646,6 +709,7 @@ const st = sheet(() => ({
   // buttons stay on screen; wraps only as a last resort at very large font sizes.
   lineActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.sm, rowGap: space.xs },
   lineTools: { flexDirection: 'row', alignItems: 'center', marginLeft: 'auto' },
+  lookup: { gap: space.sm },
   stepper: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderRadius: radius.pill },
   step: { width: 36, height: 40, alignItems: 'center', justifyContent: 'center' },
   stepValue: { ...text('priceDelta'), color: colors.ink, minWidth: 36, textAlign: 'center' },

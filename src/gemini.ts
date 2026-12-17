@@ -2,6 +2,7 @@
 // answers with the list of articles, so Arabic names, tilted photos and grouped receipts
 // are read directly. The conversion code is separate from the network call so it can be
 // tested in Node.
+import { receiptProductCode } from './product-search';
 import { inferStamp, knownStore, isReceiptDepartment, stripReceiptItemCode, UNNAMED, type ReceiptItem, type ReceiptResult } from './receipt';
 
 /** Tried in this order; the first one the key may use is remembered. */
@@ -9,10 +10,11 @@ export const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.
 const URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
 const PROMPT = `Lis ce ticket marocain (arabe, français ou mixte). Renvoie uniquement le JSON :
-{"store":string|null,"date":"AAAA-MM-JJ"|null,"total":number|null,"article_count":number|null,"stamp_duty":number|null,"items":[{"n":string,"f":string|null,"q":number,"k":boolean,"p":number|null,"t":number}]}
+{"store":string|null,"date":"AAAA-MM-JJ"|null,"total":number|null,"article_count":number|null,"stamp_duty":number|null,"items":[{"n":string,"f":string|null,"c":string|null,"q":number,"k":boolean,"p":number|null,"t":number}]}
 
 PRIORITÉ : lis tous les noms d'articles, même en arabe, avant de les traduire.
 - n : recopie le nom réellement visible, y compris les mots arabes et les fragments lisibles. Ne laisse n vide que si aucun nom n'est lisible. Une marque inconnue ou une traduction incertaine n'est PAS un nom illisible. f : traduis les mots compris en français, translittère les marques inconnues en alphabet latin, conserve les variantes et formats imprimés. Si la traduction est incertaine, conserve n ; ne devine rien.
+- c : code article/barres clairement lisible avant le nom (chiffres seuls, sans préfixe TVA), sinon null. Ne l’inclus jamais dans n ou f, ne l’invente pas.
 - q = quantité achetée, k = vendu au poids, p = prix/kg si k, sinon null ; t = montant total imprimé de la ligne. Ne confonds pas la contenance du produit avec q.
 - Soufi / El Herri (arabe) : les colonnes, de gauche à droite, sont montant (المجموع), prix unitaire (الثمن), nom (المادة), quantité (العدد). Exemple : 18.00 | 9.00 | شعرية صنية 250 غ | 2 → n "شعرية صنية 250 غ", f "Vermicelles chinois 250 g", q 2, k false, p null, t 18. Rassemble les libellés sur plusieurs lignes.
 - Carrefour / Marjane : retire le code article et son préfixe TVA avant le nom, ex. (4)2303641 CHAMPIGNON DE PARIS → CHAMPIGNON DE PARIS. Garde les chiffres utiles du nom. Le montant est à droite ; la ligne suivante peut préciser 2 x 2,50 ou 0.628 kg x 51.95 MAD/kg. BIM : ignore %20 et l'astérisque du prix.
@@ -36,6 +38,7 @@ const SCHEMA = {
         properties: {
           n: { type: 'string' },
           f: { type: ['string', 'null'] },
+          c: { type: ['string', 'null'] },
           q: { type: 'number' },
           k: { type: 'boolean' },
           p: { type: ['number', 'null'] },
@@ -127,6 +130,8 @@ export function geminiToReceipt(text: string): ReceiptResult {
     const item: ReceiptItem = { name: name || UNNAMED, qty: kg ? round(qty, 3) : qty, unitPrice: round(unitPrice, 2), unit: kg ? 'kg' : 'pièce' };
     if (!name) item.unnamed = true;
     if (printed && printed !== name) item.rawName = printed;
+    const code = receiptProductCode(raw?.c, raw?.n ?? raw?.name ?? raw?.raw_name);
+    if (code) item.productCode = code;
     if (cancelled) {
       // Only cancel one matching earlier purchase, with the same printed identity, units,
       // quantity and cent amount. Unmatched negatives need explicit user review.
@@ -177,41 +182,67 @@ async function call(body: object, apiKey: string, ms: number): Promise<any> {
       body: JSON.stringify(body),
     });
     const json: any = await res.json().catch(() => ({}));
-    if (!res.ok) throw new GeminiError(json?.error?.message || `Gemini a répondu ${res.status}`, res.status);
+    const err = json?.error ?? json?.errors?.[0];
+    // Some gateways return a structured error even with HTTP 200.
+    if (!res.ok || err || json?.status === 'failed') {
+      const code = Number(err?.code);
+      const status = !res.ok ? res.status : Number.isInteger(code) && code >= 400 && code <= 599 ? code : 500;
+      throw new GeminiError(err?.message || `Gemini a répondu ${status}`, status);
+    }
     return json;
   } finally {
     clearTimeout(timer);
   }
 }
 
-// Limit the whole online scan, not each model independently.
+// Reserve part of the online budget for every configured model, including
+// request-format retries. A temporarily busy model is tried after healthy ones.
 export const SCAN_BUDGET_MS = 65000;
 const ATTEMPT_MS = 25000;
-const supportedModels = (preferred?: string | null) =>
-  [...new Set([...(preferred && GEMINI_MODELS.includes(preferred) ? [preferred] : []), ...GEMINI_MODELS])];
-
+const COOLDOWN_MS = 60000;
+const cooldown = new Map<string, number>();
+let cooldownKey: string | undefined;
+function supportedModels(preferred?: string | null, apiKey?: string): string[] {
+  if (cooldownKey !== apiKey?.trim()) { cooldown.clear(); cooldownKey = apiKey?.trim(); }
+  const models = [...new Set([...(preferred && GEMINI_MODELS.includes(preferred) ? [preferred] : []), ...GEMINI_MODELS])];
+  const now = Date.now();
+  return [...models.filter(m => (cooldown.get(m) ?? 0) <= now), ...models.filter(m => (cooldown.get(m) ?? 0) > now)];
+}
+const messageOf = (e: unknown) => e instanceof Error ? e.message : String(e);
+function isOverloaded(e: unknown): boolean {
+  return /high demand|overload|temporarily unavailable|resource.exhausted|rate.limit|quota|unavailable|capacity|too many requests/i.test(messageOf(e))
+    || (e instanceof GeminiError && (e.status === 429 || e.status === 503 || e.status === 502 || e.status === 504));
+}
 function canSwitch(e: unknown): boolean {
-  if (e instanceof GeminiError) return [400, 403, 404, 408, 429].includes(e.status) || e.status >= 500;
+  if (isOverloaded(e)) return true;
+  if (e instanceof GeminiError) return [400, 403, 404, 408, 409, 422, 425].includes(e.status) || e.status >= 500;
   return e instanceof Error && (e.name === 'AbortError' || /network|fetch|timeout/i.test(e.message));
 }
 function fatalRequest(e: unknown): boolean {
-  return e instanceof GeminiError && (e.status === 401 || /api.key.*(?:invalid|not valid|expired|missing)/i.test(e.message));
+  return e instanceof GeminiError && (e.status === 401 || /api.key.*(?:invalid|not valid|expired|missing)|(?:invalid|expired|missing).*api.key/i.test(e.message));
 }
 function remaining(deadline: number): number { return Math.min(ATTEMPT_MS, deadline - Date.now()); }
+function noteFailure(model: string, e: unknown) {
+  if (isOverloaded(e)) cooldown.set(model, Date.now() + COOLDOWN_MS);
+  // Never log a key, photo, receipt content or provider response body.
+  console.warn('[receipt scan]', model, e instanceof GeminiError ? e.status : 'request failed');
+}
 
 /** Checks the configured key without making any image request. */
 export async function geminiCheck(apiKey: string): Promise<string> {
   const deadline = Date.now() + 35000;
   let last: unknown = new Error('Gemini indisponible.');
-  for (const model of supportedModels()) {
+  for (const model of supportedModels(null, apiKey)) {
     const ms = remaining(deadline);
     if (ms <= 0) break;
     try {
       await call({ model, input: 'Réponds seulement : ok', store: false }, apiKey, Math.min(ms, 12000));
+      cooldown.delete(model);
       return model;
     } catch (e) {
       last = e;
       if (fatalRequest(e) || !canSwitch(e)) throw e;
+      noteFailure(model, e);
     }
   }
   throw last;
@@ -235,9 +266,14 @@ export async function geminiRead(base64: string, mime: string, apiKey: string, p
   ];
   let last: unknown = new Error('Gemini n’a pas pu lire le ticket.');
   let best: ModelReceipt | undefined;
-  for (const model of supportedModels(preferred)) {
+  const models = supportedModels(preferred, apiKey);
+  const failures: unknown[] = [];
+  for (let m = 0; m < models.length; m++) {
+    const model = models[m];
+    // Each model gets a share of the remaining time; its format retries share it.
+    const modelDeadline = Math.min(deadline, Date.now() + Math.floor((deadline - Date.now()) / (models.length - m)));
     for (let i = modesByModel.get(model) ?? 0; i < modes.length; i++) {
-      const ms = remaining(deadline);
+      const ms = remaining(modelDeadline);
       if (ms <= 0) break;
       let json: any;
       try {
@@ -246,9 +282,14 @@ export async function geminiRead(base64: string, mime: string, apiKey: string, p
       } catch (e) {
         last = e;
         if (fatalRequest(e)) throw e;
-        // Try a compatible request format only for rejected options, not bad images/keys.
-        if (e instanceof GeminiError && e.status === 400 && !/api key|image/i.test(e.message) && i + 1 < modes.length) continue;
-        if (!canSwitch(e)) throw e;
+        noteFailure(model, e);
+        // Busy responses must switch models immediately, regardless of HTTP status.
+        // Retry formats only for a genuine schema/configuration compatibility error.
+        if (!isOverloaded(e) && e instanceof GeminiError && e.status === 400
+          && /thinking|schema|response.format|generation.config|unsupported|unknown field|unrecognized field/i.test(e.message)
+          && !/api key|image/i.test(e.message) && i + 1 < modes.length) continue;
+        failures.push(e);
+        // A model-specific failure must not prevent trying the other configured models.
         break;
       }
       let result: ModelReceipt;
@@ -256,16 +297,25 @@ export async function geminiRead(base64: string, mime: string, apiKey: string, p
         result = { ...geminiToReceipt(geminiText(json)), model };
       } catch (e) {
         last = e;
+        failures.push(e);
+        noteFailure(model, e);
         break; // malformed or incomplete response: try the next model
       }
+      cooldown.delete(model);
       const named = namedCount(result);
       if (named > 0 && (!best || named > namedCount(best))) best = result;
       // Accept normal results immediately. A genuinely unnamed line can remain for review.
       if (named > 0 && named * 2 >= result.items.length) return result;
       last = new Error('Gemini n’a pas reconnu suffisamment de noms. Réessaie avec une photo nette.');
+      failures.push(last);
       break;
     }
   }
   if (best) return best;
+  if (failures.length && failures.every(isOverloaded)) {
+    if (failures.every(e => e instanceof GeminiError && e.status === 429)) throw new GeminiError('Quota Gemini atteint.', 429);
+    throw new GeminiError('Le service de lecture est temporairement indisponible. Réessaie dans quelques instants.', 503);
+  }
+  if (failures.some(isOverloaded) || Date.now() >= deadline) throw new GeminiError('Le service de lecture est temporairement indisponible. Réessaie dans quelques instants.', 503);
   throw last;
 }

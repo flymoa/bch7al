@@ -37,3 +37,5 @@ Proprietary — all rights reserved. See [NOTICE.md](NOTICE.md).
 
 ### Receipt recognition
 Android scanning uses Gemini only. Configure an API key in Settings. On unavailable models or quota limits, the app tries another configured Flash model within a shared 65-second online request budget. No on-device OCR fallback; retry or manual entry remains available. Actual free-tier eligibility depends on the Google project. The web preview does not scan receipts.
+
+Product identification is optional: tap the search icon on a scanned product, check the commercial name in Google Search, then confirm it in the receipt review. Only the selected product label, store and a valid searchable barcode (when present) are sent to the browser. No Google Search grounding or paid Gemini API calls are added. Confirmed labels and aliases are saved with the trip; conflicting existing identities are never merged automatically.

@@ -13,7 +13,9 @@ export type HistoryRow = { date: string; store: string; unit_price: number; qty:
 export type MonthSummary = { trips: number; total: number; items: number };
 export type NewItem = { name: string; unit: string; qty: number; unitPrice: number; /** bought on promotion: kept out of the usual price */ promo?: boolean;
   /** Reviewed French spelling of a known Arabic product; never merge it automatically. */
-  normalizeFrom?: { id: number; name: string };
+  normalizeFrom?: { id: number; name: string; confirmed?: boolean };
+  /** A receipt spelling explicitly confirmed by the user for this product. */
+  confirmedReceiptAlias?: string;
 };
 /** stamp: droit de timbre paid in cash — a tax on the trip, never a product. */
 export type NewTrip = { id?: number; store: string; date: string; items: NewItem[]; stamp?: number };
@@ -422,9 +424,12 @@ async function scannedProductId(db: Db, it: NewItem): Promise<number> {
   const oldAlias = await db.getFirstAsync<{ product_id: number }>('SELECT product_id FROM aliases WHERE key = ?', [oldKey]);
   if (original.key !== oldKey && oldAlias?.product_id !== original.id) throw new Error('Produit modifié : vérifie le ticket.');
   // A repeated line may already have renamed this product earlier in the same save.
-  if (!hasArabicLetters(original.name) || hasArabicLetters(it.name) || !newKey || original.key === newKey) return original.id;
+  if ((!from.confirmed && (!hasArabicLetters(original.name) || hasArabicLetters(it.name))) || !newKey || original.key === newKey) return original.id;
   const other = await findProduct(db, it.name);
-  if (other && other.id !== original.id) return original.id;
+  if (other && other.id !== original.id) {
+    if (from.confirmed) throw new Error('Ce nom appartient déjà à un autre produit. Aucun historique fusionné.');
+    return original.id;
+  }
   // The new key may already be this product's alias; promote it to the canonical key.
   await db.runAsync('DELETE FROM aliases WHERE key = ? AND product_id = ?', [newKey, original.id]);
   await db.runAsync('UPDATE products SET name = ?, key = ? WHERE id = ?', [cleanName(it.name), newKey, original.id]);
@@ -446,6 +451,12 @@ async function writeTrip(db: Db, trip: NewTrip): Promise<number> {
     if (STAMP_NAME.test(it.name)) continue;
     const pid = await scannedProductId(db, it);
     await db.runAsync('INSERT INTO items (trip_id, product_id, qty, unit_price, promo) VALUES (?, ?, ?, ?, ?)', [id, pid, it.qty, it.unitPrice, it.promo ? 1 : 0]);
+    if (it.confirmedReceiptAlias) {
+      const aliasKey = productKey(it.confirmedReceiptAlias);
+      const owner = await findProduct(db, it.confirmedReceiptAlias);
+      // Never replace another product's alias/canonical name.
+      if (aliasKey && !owner) await db.runAsync('INSERT OR IGNORE INTO aliases (key, product_id) VALUES (?, ?)', [aliasKey, pid]);
+    }
   }
   await dropUnusedProducts(db);
   return id;
