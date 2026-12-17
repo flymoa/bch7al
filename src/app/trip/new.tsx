@@ -25,6 +25,8 @@ type Line = {
   scanned?: boolean; unnamed?: boolean; otherUnit?: boolean; promo?: boolean;
   /** receipt spelling to remember as an alias once saved */
   raw?: string;
+  /** Original printed label for the receipt review, independent of alias matching. */
+  receiptName?: string;
   normalizeFrom?: { id: number; name: string };
   nameConflict?: boolean;
   /** a known product this receipt spelling looks like */
@@ -148,7 +150,7 @@ export default function TripForm() {
     if (editingScan && productKey(editingScan.name) === productKey(clean) && editingScan.unit === shownUnit) {
       upsert({ ...editingScan, name: clean, qty: computed.qty, unitPrice: computed.unitPrice }, false);
     } else {
-      upsert({ name: match ? match.name : clean, unit: shownUnit, qty: computed.qty, unitPrice: computed.unitPrice, last: editId || !sameUnit ? null : match?.avg_price ?? null, known: !!match });
+      upsert({ name: match ? match.name : clean, unit: shownUnit, qty: computed.qty, unitPrice: computed.unitPrice, last: editId || !sameUnit ? null : match?.avg_price ?? null, known: !!match, receiptName: editingScan?.receiptName }, !editingScan);
     }
     resetForm();
     nameRef.current?.focus();
@@ -175,7 +177,7 @@ export default function TripForm() {
   const editLine = (it: Line) => {
     scrollRef.current?.scrollTo({ y: Math.max(0, formY.current - space.md), animated: true });
     nameRef.current?.focus();
-    setEditingScan(it.scanned ? it : null);
+    setEditingScan(it.scanned || it.receiptName ? it : null);
     setName(it.unnamed ? '' : it.name);
     setUnit(it.unit);
     setUnitPicked(true);
@@ -250,6 +252,7 @@ export default function TripForm() {
         name: lineName, otherUnit, unit: existing ? existing.unit : it.unit, qty: it.qty, unitPrice: it.unitPrice,
         last: editId ? null : existing?.avg_price ?? null, known: !!existing, scanned: true, unnamed: it.unnamed,
         raw: !otherUnit && it.rawName && productKey(it.rawName) !== productKey(lineName) ? it.rawName : undefined,
+        receiptName: it.unnamed ? undefined : (it.rawName ?? it.name),
         normalizeFrom, nameConflict,
         suggest: close ? { name: close.name, unit: close.unit, avg: close.avg_price } : undefined,
       });
@@ -417,7 +420,6 @@ export default function TripForm() {
                   <Text style={st.scanText}>{plural(scan.count, 'article lu', 'articles lus')}{scan.total !== null ? ` · Ticket ${dh(scan.total)}` : ''}</Text>
                   {scanRows.length ? <IconButton icon="text" label="Voir le texte lu" onPress={() => Alert.alert('Texte lu sur le ticket', scanRows.join('\n'))} /> : null}
                 </View>
-                {scan.engine ? <Text style={t.meta}>{`Gemini${scan.model ? ` · ${scan.model}` : ''}`}</Text> : null}
                 {scan.reviewWarnings?.map((warning, index) => <CheckChip key={index} label={warning} />)}
                 {gap > 0.5 ? <CheckChip label={`Les lignes font ${dh(scan.lines)} : vérifie s'il en manque`} /> : null}
                 {scan.missing > 0 ? <CheckChip label={`Le ticket compte ${scan.missing} article${scan.missing > 1 ? 's' : ''} de plus`} /> : null}
@@ -525,6 +527,7 @@ export default function TripForm() {
                         <Tile text={it.name} />
                         <View style={ui.flex}>
                           <Text style={t.name}>{it.name}</Text>
+                          {it.receiptName ? <Text style={t.meta}>{it.receiptName}</Text> : null}
                           <Text style={t.meta}>{qtyLabel(it.qty, it.unit)} × {money(it.unitPrice)} DH{perUnit(it.unit)}{notes.length ? ` · ${notes.join(' · ')}` : ''}</Text>
                         </View>
                         <View style={st.lineEnd}>
@@ -532,7 +535,7 @@ export default function TripForm() {
                           {v ? <VerdictChip v={v} /> : null}
                         </View>
                       </View>
-                      {it.normalizeFrom ? <Text style={t.meta}>Nom précédent : {it.normalizeFrom.name}</Text> : null}
+                      {it.normalizeFrom && it.normalizeFrom.name !== it.receiptName ? <Text style={t.meta}>Nom précédent : {it.normalizeFrom.name}</Text> : null}
                       {dup || it.unnamed || (it.scanned && hasArabicLetters(it.name)) || it.nameConflict ? (
                         <View style={st.wrap}>
                           {dup ? <CheckChip label="Doublon ?" /> : null}
