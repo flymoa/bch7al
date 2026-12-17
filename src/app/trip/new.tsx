@@ -15,7 +15,7 @@ import { Pop } from '@/components/motion';
 import { showToast } from '@/components/toast';
 import { Button, CheckChip, Empty, Field, Group, IconButton, Notice, Pill, PriceChip, Screen, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
 import { addAlias, findProduct, getPref, getTrip, listProducts, listStores, saveTrip, setPref, type ProductRow } from '@/db';
-import { addDays, cleanName, closestName, dh, hasArabicLetters, longDate, money, parseNumber, perUnit, plural, productKey, qty as fmtQty, qtyLabel, todayIso, verdict } from '@/format';
+import { addDays, cleanName, closestName, dh, hasArabicLetters, longDate, money, parseNumber, perUnit, plural, productConflict, productKey, qty as fmtQty, qtyLabel, todayIso, verdict } from '@/format';
 import { readPhoto, scanAvailable, scanReceipt, type Photo, type ScanResult } from '@/scan';
 import { useSQLiteContext } from '@/sqlite';
 import { bubble, colors, DEFAULT_STORES, floatShadow, price as pc, sheet, text, UNITS, useTheme } from '@/theme';
@@ -112,7 +112,19 @@ export default function TripForm() {
 
   const byKey = useMemo(() => new Map(products.map((p) => [productKey(p.name), p])), [products]);
   const typedKey = productKey(name);
-  const match = byKey.get(typedKey);
+  const [typedMatches, setTypedMatches] = useState<{ key: string; exact: ProductRow | null; suggestions: ProductRow[] } | null>(null);
+  useEffect(() => {
+    if (!typedKey) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      Promise.all([findProduct(db, name), listProducts(db, name, 'frequent', 12)])
+        .then(([exact, suggestions]) => { if (alive) setTypedMatches({ key: typedKey, exact, suggestions }); })
+        .catch(() => {});
+    }, 150);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [db, name, typedKey]);
+  const resolved = typedMatches?.key === typedKey ? typedMatches : null;
+  const match = byKey.get(typedKey) ?? resolved?.exact ?? undefined;
   const shownUnit = match && !unitPicked ? match.unit : unit;
   const sameUnit = !match || match.unit === shownUnit;
   const measured = isMeasured(shownUnit);
@@ -128,9 +140,8 @@ export default function TripForm() {
   const hint = !editId && match && sameUnit && computed && price.trim() ? verdict(computed.unitPrice, match.avg_price) : null;
 
   const basketKeys = new Set(items.map((it) => productKey(it.name)));
-  const suggestions = products
-    .filter((p) => !basketKeys.has(productKey(p.name)) && p.last_price !== null && !/timbre/i.test(p.name))
-    .filter((p) => typedKey.length >= 2 && productKey(p.name).includes(typedKey))
+  const suggestions = (resolved?.suggestions ?? products.filter(p => productKey(p.name).includes(typedKey)))
+    .filter((p) => typedKey.length >= 2 && !basketKeys.has(productKey(p.name)) && p.last_price !== null && !/timbre/i.test(p.name))
     .slice(0, 6);
 
   /** Adds a line. Typed items merge with the same product; scanned ones stay separate so duplicates show. */
@@ -138,7 +149,7 @@ export default function TripForm() {
     const item: Line = { ...line, id: nextLineId++ };
     const key = productKey(item.name);
     setItems((cur) => {
-      const i = merge ? cur.findIndex((x) => productKey(x.name) === key) : -1;
+      const i = merge ? cur.findIndex((x) => !x.scanned && !x.receiptName && productKey(x.name) === key && x.unit === item.unit && x.unitPrice === item.unitPrice && !!x.promo === !!item.promo) : -1;
       if (i < 0) return [...cur, item];
       const copy = [...cur];
       copy[i] = { ...copy[i], unitPrice: item.unitPrice, qty: copy[i].qty + item.qty };
@@ -197,6 +208,8 @@ export default function TripForm() {
 
   const acceptSuggest = (it: Line) => {
     if (!it.suggest) return;
+    const conflict = productConflict(it, it.suggest) ?? (it.receiptName ? productConflict({ name: it.receiptName, unit: it.unit }, it.suggest) : null);
+    if (conflict) { Alert.alert('Produits différents', conflict); return; }
     const same = it.suggest.unit === it.unit;
     update(it.id, { name: it.suggest.name, raw: it.raw ?? it.name, known: true, last: editId || !same ? null : it.suggest.avg, matchedProduct: same ? { id: it.suggest.id, name: it.suggest.name } : undefined, suggest: undefined });
   };
@@ -232,6 +245,9 @@ export default function TripForm() {
       if (aliasOwner && aliasOwner.id !== (original ?? target)?.id) {
         Alert.alert('Libellé déjà utilisé', 'Ce libellé du ticket correspond déjà à un autre produit. Aucun historique ne sera modifié.'); return;
       }
+      const conflict = productConflict(original ?? it, { name: clean, unit: it.unit })
+        ?? (it.receiptName ? productConflict({ name: it.receiptName, unit: it.unit }, { name: clean, unit: it.unit }) : null);
+      if (conflict) { Alert.alert('Produits différents', conflict); return; }
       const displayName = original ? clean : (target?.name ?? clean);
       update(it.id, {
         name: displayName, unnamed: false, known: !!(original || target),
@@ -289,7 +305,7 @@ export default function TripForm() {
       let normalizeFrom: Line['normalizeFrom'];
       let nameConflict = false;
       if (existing && matchedRaw && !otherUnit && hasArabicLetters(existing.name)
-          && !hasArabicLetters(it.name) && productKey(it.name)) {
+          && !hasArabicLetters(it.name) && productKey(it.name) && !productConflict(existing, it)) {
         normalizeFrom = { id: existing.id, name: existing.name };
         lineName = it.name;
         const target = byKey.get(productKey(lineName)) ?? await findProduct(db, lineName).catch(() => null);
@@ -297,7 +313,7 @@ export default function TripForm() {
       }
       let close: ProductRow | null = null;
       try {
-        close = !existing && !it.unnamed ? closestName(it.name, products.filter((p) => !/timbre/i.test(p.name))) : null;
+        close = !existing && !it.unnamed ? closestName(it.name, products.filter((p) => !/timbre/i.test(p.name) && (!it.rawName || !productConflict({ name: it.rawName, unit: it.unit }, p))), 0.6, it.unit) : null;
       } catch {
         close = null;
       }

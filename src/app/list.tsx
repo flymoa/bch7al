@@ -1,6 +1,7 @@
 // Liste (tab): what to buy next, what each article costs where, and the store that suits
 // the whole list best according to the prices already noted.
 import { useCallback, useEffect, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '@/components/icon';
 import { Pop } from '@/components/motion';
@@ -16,16 +17,19 @@ export default function ShoppingList() {
   useTheme();
   const db = useSQLiteContext();
   const [plan, setPlan] = useState<ListPlan>({ lines: [], stores: [], todo: 0, known: 0 });
-  const [products, setProducts] = useState<ProductRow[]>([]);
+  const [productResults, setProductResults] = useState<{ key: string; rows: ProductRow[] } | null>(null);
   const [name, setName] = useState('');
   const [sel, setSel] = useState<string | null>(null);
 
   const refresh = useCallback(async () => setPlan(await listPlan(db)), [db]);
+  useFocusEffect(useCallback(() => { refresh(); }, [refresh]));
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    refresh();
-    listProducts(db, '', 'frequent').then(setProducts);
-  }, [db, refresh]);
+    let alive = true;
+    const timer = setTimeout(() => {
+      listProducts(db, name, 'frequent', 30).then(rows => { if (alive) setProductResults({ key: productKey(name), rows }); }).catch(() => {});
+    }, 150);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [db, name]);
 
   const add = async (value: string) => {
     if (!productKey(value)) return;
@@ -41,9 +45,8 @@ export default function ShoppingList() {
 
   const typed = productKey(name);
   const inList = new Set(plan.lines.map((l) => productKey(l.name)));
-  const suggestions = products
+  const suggestions = (productResults?.key === typed ? productResults.rows : [])
     .filter((p) => !inList.has(productKey(p.name)) && !/timbre/i.test(p.name))
-    .filter((p) => (typed.length >= 2 ? productKey(p.name).includes(typed) : true))
     .slice(0, typed.length >= 2 ? 6 : 4);
   const done = plan.lines.filter((l) => l.done).length;
   const stores = plan.stores.slice(0, 3);
