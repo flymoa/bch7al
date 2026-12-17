@@ -45,7 +45,7 @@ export default function Camera() {
         <View style={st.askBox}>
           <Icon name="camera" size={size.iconEmpty} color={colors.primary} weight="duotone" duotone={colors.primaryContainer} />
           <Text style={st.askTitle}>Autorise l'appareil photo</Text>
-          <Text style={st.askText}>Pour lire tes tickets de caisse. Les photos restent sur ton téléphone, sauf si la lecture Gemini est activée.</Text>
+          <Text style={st.askText}>Pour scanner tes tickets de caisse, la photo est envoyée à Gemini avec ta clé API.</Text>
           <Button label="Autoriser" icon="camera" onPress={requestPerm} style={st.stretch} />
           <Button label="Choisir une photo à la place" kind="quiet" icon="gallery" onPress={() => router.replace('/trip/new?scan=gallery')} style={st.stretch} />
         </View>

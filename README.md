@@ -34,3 +34,6 @@ Data lives only on the phone. Use **Réglages → Sauvegarder mes courses** ever
 ## License
 
 Proprietary — all rights reserved. See [NOTICE.md](NOTICE.md).
+
+### Receipt recognition
+Android scanning uses Gemini only. Configure an API key in Settings. On unavailable models or quota limits, the app tries another configured Flash model within a shared 65-second online request budget. No on-device OCR fallback; retry or manual entry remains available. Actual free-tier eligibility depends on the Google project. The web preview does not scan receipts.

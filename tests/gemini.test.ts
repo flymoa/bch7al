@@ -1,6 +1,6 @@
 // Usage: npx tsx tests/gemini.test.ts — Gemini reply -> articles
 import assert from 'node:assert/strict';
-import { geminiText, geminiToReceipt } from '../src/gemini';
+import { GEMINI_MODELS, geminiRead, geminiText, geminiToReceipt } from '../src/gemini';
 import { hasArabicLetters } from '../src/format';
 
 const reply = (text: string) => ({ status: 'completed', steps: [{ type: 'thought' }, { type: 'model_output', content: [{ type: 'text', text }] }] });
@@ -217,4 +217,57 @@ const unmatched = fixture('Carrefour Market', '2026-12-02', 10, 1, null, [
 ]);
 assert.equal(unmatched.reviewWarnings?.length, 1);
 assert.equal(unmatched.items[0].unitPrice, 12);
-console.log('gemini: ok');
+// Regression: a positive Arabic item must not disappear if Gemini mis-signs q or p.
+const positiveArabic = fixture('Soufi', '2026-11-12', 28.8, 3, null, [
+  { n: 'شعرية صنية 250 غ', f: 'Vermicelles chinois 250 g', q: -2, k: false, p: null, t: 18 },
+  { n: 'فطر اسود عبار', f: null, q: 0.045, k: true, p: -240, t: 10.8 },
+]);
+assert.equal(positiveArabic.items.length, 2);
+assert.equal(positiveArabic.items[0].name, 'Vermicelles chinois 250 g');
+assert.equal(positiveArabic.items[1].name, 'فطر اسود عبار');
+assert.equal(positiveArabic.reviewWarnings, undefined);
+reconciles(positiveArabic, 28.8);
+const alternativeName = geminiToReceipt(JSON.stringify({items: [
+  { n: '', name: 'كريم فريش', f: 'Crème fraîche', q: 1, k: false, p: null, t: 10 },
+]}));
+assert.equal(alternativeName.items[0].name, 'Crème fraîche');
+assert.equal(alternativeName.items[0].rawName, 'كريم فريش');
+// Network behavior: mocked API responses, no real key or quota required.
+async function testGeminiFallback() {
+  const originalFetch = globalThis.fetch;
+  const seen: string[] = [];
+  const good = { store: 'Soufi', total: 18, items: [
+    { n: 'شعرية صنية 250 غ', f: 'Vermicelles chinois 250 g', q: 2, k: false, p: null, t: 18 },
+  ] };
+  const success = (payload: unknown) => new Response(JSON.stringify(reply(JSON.stringify(payload))), { status: 200 });
+  try {
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      seen.push(body.model);
+      return seen.length === 1 ? new Response(JSON.stringify({ error: { message: 'Quota' } }), { status: 429 }) : success(good);
+    };
+    const fallback = await geminiRead('test', 'image/jpeg', 'test-key');
+    assert.deepEqual(seen, GEMINI_MODELS.slice(0, 2));
+    assert.equal(fallback.model, GEMINI_MODELS[1]);
+    assert.equal(fallback.items[0].name, 'Vermicelles chinois 250 g');
+    seen.length = 0;
+    globalThis.fetch = async (_url, init) => {
+      seen.push(JSON.parse(String(init?.body)).model);
+      return seen.length === 1 ? success({ items: [{ n: '', f: null, q: 1, k: false, p: null, t: 18 }] }) : success(good);
+    };
+    assert.equal((await geminiRead('test', 'image/jpeg', 'test-key')).model, GEMINI_MODELS[1]);
+    assert.equal(seen.length, 2);
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: 'Quota' } }), { status: 429 });
+    await assert.rejects(geminiRead('test', 'image/jpeg', 'test-key'), /Quota/);
+    globalThis.fetch = async () => success({ items: [{ n: '', q: 1, t: 18 }] });
+    await assert.rejects(geminiRead('test', 'image/jpeg', 'test-key'), /noms/);
+    seen.length = 0;
+    globalThis.fetch = async (_url, init) => {
+      seen.push(JSON.parse(String(init?.body)).model);
+      return seen.length === 1 ? new Response(JSON.stringify({ error: { message: 'Overloaded' } }), { status: 503 }) : success(good);
+    };
+    assert.equal((await geminiRead('test', 'image/jpeg', 'test-key', 'unapproved-paid-model')).model, GEMINI_MODELS[1]);
+    assert.deepEqual(seen, GEMINI_MODELS.slice(0, 2));
+  } finally { globalThis.fetch = originalFetch; }
+}
+testGeminiFallback().then(() => console.log('gemini: ok')).catch(e => { console.error(e); process.exitCode = 1; });

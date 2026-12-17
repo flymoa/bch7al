@@ -8,28 +8,18 @@ import { inferStamp, knownStore, isReceiptDepartment, stripReceiptItemCode, UNNA
 export const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
 const URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
-const PROMPT = `Tu lis la photo d'un ticket de caisse marocain (français et/ou arabe). Réponds uniquement avec un objet JSON :
-{"store": string|null, "date": "AAAA-MM-JJ"|null, "total": number|null, "article_count": number|null, "stamp_duty": number|null,
- "items": [{"n": string, "f": string|null, "q": number, "k": boolean, "p": number|null, "t": number}]}
-Clés des articles : n = nom imprimé, f = nom normalisé en français, q = quantité (ou poids en kilos), k = true si vendu au poids, p = prix du kilo (seulement si k est true, sinon null), t = montant imprimé de la ligne.
+const PROMPT = `Lis ce ticket marocain (arabe, français ou mixte). Renvoie uniquement le JSON :
+{"store":string|null,"date":"AAAA-MM-JJ"|null,"total":number|null,"article_count":number|null,"stamp_duty":number|null,"items":[{"n":string,"f":string|null,"q":number,"k":boolean,"p":number|null,"t":number}]}
 
-Règles :
-- Une entrée par article acheté, dans l'ordre du ticket. Ne saute aucun article et n'en invente aucun.
-- "n" : le nom tel qu'il est imprimé (garde l'arabe et les abréviations), sans code-barres, sans code TVA, sans prix. Si le nom est illisible ou absent, mets "".
-- "f" : pour CHAQUE ligne lisible, donne un libellé français écrit en alphabet latin. Traduis la description même si le produit commercial exact est inconnu. Pour une marque ou un mot arabe inconnu, translittère fidèlement en lettres latines sans deviner une marque. Garde les détails, la variante, les abréviations non résolues, le poids, le volume et le conditionnement imprimés ; convertis aussi les chiffres arabes et unités lisibles (غ → g, لتر → L). Exemples : "حليب سنطرال 1 لتر" → "Lait Centrale 1 L", "شعرية صينية 250 غ" → "Vermicelles chinois 250 g", "فطر أسود" → "Champignons noirs".
-- L'incertitude sur une marque ou une variante n'est PAS une raison de laisser le nom en arabe : traduis les mots compris et translittère le reste. N'invente jamais de marque, de variante ou de conditionnement. N'utilise pas le prix pour identifier le produit. Si "n" est vide ou entièrement illisible, mets "f" = null ; si un code seul est lisible, conserve ce code sans inventer sa signification.
-- Avant de répondre, vérifie que chaque article lisible a un "f" sans lettres arabes, sans changer son "n" ni les valeurs numériques. Ne remplace pas un libellé précis par un nom générique.
-- Carrefour Market / Marjane : à gauche, le préfixe TVA et le code article, ex. "(4)2303641 CHAMPIGNON DE PARIS" ou "(1)78 SAC NON TISSE 47 X 2". Supprime ENTIEREMENT "(4)2303641", "(1)78" et tout code-barres en tête de n ET f. Ce préfixe n'est ni la quantité ni le nom. Garde "CHAMPIGNON DE PARIS", "SAC NON TISSE 47 X 2". Ne supprime pas LR06, 200ML, 500G ni les chiffres utiles au produit. Les lignes FROMAGERIE, CREMERIE, SACHERIE, BISCUITERIE, EPICERIE, SURGELE, BEAUTE-SANTE et FRUITS ET LEGUMES en gras sont des sous-totaux de rayon, pas des articles.
-- Carrefour / Marjane : le montant payé de chaque article est à droite. La ligne suivante "2 x 2,50" indique q = 2, t = 5.00 ; "0.628 kg x 51.95 MAD/kg" indique k = true, q = 0.628, p = 51.95, t = 32.62. Sans indication de quantité, q = 1, même pour un fromage ou un produit dont le nom contient "AU K". Un nombre de portions dans le NOM n'est pas la quantité achetée.
-- Tickets arabes El Herri / Soufi : lire les colonnes de gauche à droite : المجموع = montant de la ligne t ; الثمن = prix unitaire ; المادة = nom n ; العدد = quantité q à droite. Regroupe les noms sur plusieurs lignes (ex. MUESLI / GRANOLA / CHOCOLAT). عبار / عيار et les quantités fractionnaires peuvent indiquer la vente au poids. Exemple "33,66 | 33,00 | رز بسمتي عبار | 1,02" = Riz basmati, q 1.02 kg, p 33, t 33.66. "18.00 | 9.00 | شعرية صنية 250 غ | 2" = q 2, t 18, paquet 250 g, pas 0.250 kg. Si le poids imprimé est tronqué (0.04, 240/kg, montant 10.80), q = 0.045. Le libellé générique "Article" sans description ne donne pas une identité : n = "", f = null, garde son montant.
-- BIM : ignorer les marqueurs TVA %20 et l'astérisque des prix. "PILES LR03 4PC POWER %20 *12.50" = un paquet, q 1, t 12.50, nom sans %20. Ne transforme pas 4PC en q 4.
-- Article au poids : k = true, q = poids en kg, p = prix/kg. Sinon k = false et p = null. t est TOUJOURS le montant de la ligne après remise, jamais le prix unitaire.
-- Annulation : si une ligne positive et une ligne négative de même produit, quantité et montant s'annulent exactement, ne renvoie ni l'une ni l'autre (ex. MANGUE LOCALE FILIER +21.41 puis -21.41 ; garde la MANGUE IMPORT 17.12). Si la ligne négative ne peut pas être rapprochée avec certitude, conserve son t négatif pour vérification, sans inventer un autre montant. Une remise clairement liée à un article se retire de son t une seule fois.
-- Ne mets PAS dans items : sous-totaux, TOTAL, TVA, carte/CB AUTO, espèces/cache, rendu, points, codes promo ou pied de ticket.
-- Droit de timbre : prends uniquement le montant explicitement imprimé (DROITS DE TIMBRE, DONT DROIT DE TIMBRE, même avec faute d'impression). Jamais une ligne article. Si le même montant figure deux fois, compte-le UNE fois. Ne déduis pas de taxe du mode de paiement ni de l'écart des sommes. Absent = null.
-- Total : choisis le montant final à payer, timbre inclus. BIM TOTAL 33.90 + timbre 0.08 = TOTAL TTC 33.98 (ne prends pas DONT TVA 5.65 ni espèces 40). Carrefour TOTAL 116.96 avec DONT timbre 0.29 déjà inclus ; ne pas ajouter 0.29 au TOTAL. Marjane TOTAL 87.37, DONT timbre 0.22 ; la table TVA 87.15 n'est pas le total payé. Tickets arabes المجموع en bas = total payé. Ne pas confondre avec le montant donné ou rendu.
-- "article_count" = nombre imprimé (NOMBRE ARTICLES / عدد المنتوجات), pas un nombre recalculé. Les magasins comptent parfois les lignes, unités ou articles annulés différemment. Ne crée pas de lignes pour faire correspondre ce nombre.
-- "store" : enseigne (Carrefour Market, Marjane, BIM, El Herri, Soufi...). "date" : date d'achat au format ISO (JJ/MM/AAAA sur ticket). Les décimales utilisent un point dans le JSON. Vérifie les montants et quantités par rapport aux colonnes et au total ; ne modifie jamais un total imprimé pour forcer une égalité. Si une valeur ne peut pas être lue, n'invente rien.`;
+PRIORITÉ : lis tous les noms d'articles, même en arabe, avant de les traduire.
+- n : recopie le nom réellement visible, y compris les mots arabes et les fragments lisibles. Ne laisse n vide que si aucun nom n'est lisible. Une marque inconnue ou une traduction incertaine n'est PAS un nom illisible. f : traduis les mots compris en français, translittère les marques inconnues en alphabet latin, conserve les variantes et formats imprimés. Si la traduction est incertaine, conserve n ; ne devine rien.
+- q = quantité achetée, k = vendu au poids, p = prix/kg si k, sinon null ; t = montant total imprimé de la ligne. Ne confonds pas la contenance du produit avec q.
+- Soufi / El Herri (arabe) : les colonnes, de gauche à droite, sont montant (المجموع), prix unitaire (الثمن), nom (المادة), quantité (العدد). Exemple : 18.00 | 9.00 | شعرية صنية 250 غ | 2 → n "شعرية صنية 250 غ", f "Vermicelles chinois 250 g", q 2, k false, p null, t 18. Rassemble les libellés sur plusieurs lignes.
+- Carrefour / Marjane : retire le code article et son préfixe TVA avant le nom, ex. (4)2303641 CHAMPIGNON DE PARIS → CHAMPIGNON DE PARIS. Garde les chiffres utiles du nom. Le montant est à droite ; la ligne suivante peut préciser 2 x 2,50 ou 0.628 kg x 51.95 MAD/kg. BIM : ignore %20 et l'astérisque du prix.
+- Chaque ligne achetée avec montant positif doit rester un article. Recopie t avec son signe réel ; t négatif SEULEMENT si un signe moins est effectivement imprimé sur le montant de cette ligne. N'invente aucune annulation ni remise. L'application rapproche les annulations exactes elle-même.
+- Ignore sous-totaux de rayon, TOTAL, TVA, paiement, monnaie rendue et fidélité. total = montant final à payer (TOTAL TTC ou المجموع final), timbre compris s'il figure déjà dans le total. stamp_duty = droit de timbre explicitement imprimé, une seule fois, sinon null. Ne prends ni les espèces données ni le rendu pour le total. Ne déduis pas le timbre d'un écart.
+- article_count = nombre imprimé (sinon null). Ne change pas les noms ni les montants pour le faire correspondre. Si un poids tronqué et le prix/kg sont lisibles, déduis le poids du montant. Garde les autres valeurs telles que lues.
+- Vérifie que tous les articles lisibles ont leur nom d'origine dans n et que f est renseigné si possible. Aucune ligne de produit ne doit être omise parce que sa traduction est incertaine.`;
 
 const SCHEMA = {
   type: 'object',
@@ -108,8 +98,8 @@ export function geminiToReceipt(text: string): ReceiptResult {
     const rawQty = n(raw?.q ?? raw?.qty) ?? 1;
     const rawPrice = n(raw?.p ?? raw?.unit_price);
     const line = n(raw?.t ?? raw?.line_total);
-    const printed = cleanScannedName(raw?.n ?? raw?.name);
-    const normalized = cleanScannedName(raw?.f);
+    const printed = cleanScannedName(raw?.n) || cleanScannedName(raw?.name) || cleanScannedName(raw?.raw_name);
+    const normalized = cleanScannedName(raw?.f) || cleanScannedName(raw?.normalized_name);
     const name = printed && !/^articles?$/i.test(printed) ? normalized || printed : '';
     // Filter payment/tax lines before numeric reconciliation.
     if (STAMP.test(printed) || STAMP.test(normalized)) {
@@ -119,7 +109,9 @@ export function geminiToReceipt(text: string): ReceiptResult {
     }
     if (NON_PRODUCT.test(printed) || NON_PRODUCT.test(normalized)) continue;
     if (grouped && isReceiptDepartment(printed)) continue;
-    const cancelled = (line !== null && line < 0) || rawQty < 0 || (rawPrice !== null && rawPrice < 0);
+    // The sign of the printed line total is authoritative. A stray sign on q/p
+    // cannot turn a positive purchase into a cancellation.
+    const cancelled = line !== null && line < 0;
     let qty = Math.abs(rawQty) || 1;
     let unitPrice = rawPrice === null ? null : Math.abs(rawPrice);
     const amount = line !== null ? Math.abs(line) : unitPrice === null ? null : qty * unitPrice;
@@ -192,54 +184,88 @@ async function call(body: object, apiKey: string, ms: number): Promise<any> {
   }
 }
 
-/**
- * Runs one request, moving to the next model when one is not open to this key (404),
- * is out of free quota (429) or is overloaded (5xx). Returns the reply and the model used.
- */
-async function ask(build: (model: string) => object, apiKey: string, preferred: string | null | undefined, ms: number): Promise<{ json: any; model: string }> {
-  const models = [...new Set([preferred, ...GEMINI_MODELS].filter(Boolean) as string[])];
-  let last: unknown;
-  for (const model of models) {
+// Limit the whole online scan, not each model independently.
+export const SCAN_BUDGET_MS = 65000;
+const ATTEMPT_MS = 25000;
+const supportedModels = (preferred?: string | null) =>
+  [...new Set([...(preferred && GEMINI_MODELS.includes(preferred) ? [preferred] : []), ...GEMINI_MODELS])];
+
+function canSwitch(e: unknown): boolean {
+  if (e instanceof GeminiError) return [400, 403, 404, 408, 429].includes(e.status) || e.status >= 500;
+  return e instanceof Error && (e.name === 'AbortError' || /network|fetch|timeout/i.test(e.message));
+}
+function fatalRequest(e: unknown): boolean {
+  return e instanceof GeminiError && (e.status === 401 || /api.key.*(?:invalid|not valid|expired|missing)/i.test(e.message));
+}
+function remaining(deadline: number): number { return Math.min(ATTEMPT_MS, deadline - Date.now()); }
+
+/** Checks the configured key without making any image request. */
+export async function geminiCheck(apiKey: string): Promise<string> {
+  const deadline = Date.now() + 35000;
+  let last: unknown = new Error('Gemini indisponible.');
+  for (const model of supportedModels()) {
+    const ms = remaining(deadline);
+    if (ms <= 0) break;
     try {
-      return { json: await call(build(model), apiKey, ms), model };
+      await call({ model, input: 'Réponds seulement : ok', store: false }, apiKey, Math.min(ms, 12000));
+      return model;
     } catch (e) {
       last = e;
-      const status = e instanceof GeminiError ? e.status : 0;
-      if (status === 404 || status === 429 || status >= 500) continue;
-      throw e;
+      if (fatalRequest(e) || !canSwitch(e)) throw e;
     }
   }
   throw last;
 }
 
-/** Checks a key with a tiny text question. Returns the model that answered. */
-export async function geminiCheck(apiKey: string): Promise<string> {
-  const { model } = await ask((m) => ({ model: m, input: 'Réponds seulement : ok', store: false }), apiKey, null, 20000);
-  return model;
-}
+// Request-format compatibility is remembered separately for each model.
+const modesByModel = new Map<string, number>();
+type ModelReceipt = ReceiptResult & { model: string };
+const namedCount = (res: ReceiptResult) => res.items.filter(i => !i.unnamed).length;
 
-let goodMode = 0;
-
-/** Sends one receipt photo to Gemini and returns its articles. */
-export async function geminiRead(base64: string, mime: string, apiKey: string, preferred?: string | null): Promise<ReceiptResult & { model: string }> {
+/** Gemini-only extraction. Try another supported model when the API fails or
+ * the result contains no readable names. Never combine items from different scans.
+ */
+export async function geminiRead(base64: string, mime: string, apiKey: string, preferred?: string | null): Promise<ModelReceipt> {
   const input = [{ type: 'text', text: PROMPT }, { type: 'image', data: base64, mime_type: mime }];
-  // Reading a receipt is copying, not reasoning: least thinking first, then the older
-  // setting, then the plain request. The mode that worked is remembered (no repeat 400).
+  const deadline = Date.now() + SCAN_BUDGET_MS;
   const modes: ((model: string) => object)[] = [
     (model) => ({ model, input, store: false, response_format: { type: 'text', mime_type: 'application/json', schema: SCHEMA }, generation_config: { thinking_level: 'minimal' } }),
     (model) => ({ model, input, store: false, response_format: { type: 'text', mime_type: 'application/json', schema: SCHEMA }, generation_config: { thinking_level: 'low' } }),
-    (model) => ({ model, input }),
+    (model) => ({ model, input, store: false }),
   ];
-  let out: { json: any; model: string } | undefined;
-  for (let i = goodMode; i < modes.length; i++) {
-    try {
-      out = await ask(modes[i], apiKey, preferred, 25000);
-      goodMode = i;
+  let last: unknown = new Error('Gemini n’a pas pu lire le ticket.');
+  let best: ModelReceipt | undefined;
+  for (const model of supportedModels(preferred)) {
+    for (let i = modesByModel.get(model) ?? 0; i < modes.length; i++) {
+      const ms = remaining(deadline);
+      if (ms <= 0) break;
+      let json: any;
+      try {
+        json = await call(modes[i](model), apiKey, ms);
+        modesByModel.set(model, i);
+      } catch (e) {
+        last = e;
+        if (fatalRequest(e)) throw e;
+        // Try a compatible request format only for rejected options, not bad images/keys.
+        if (e instanceof GeminiError && e.status === 400 && !/api key|image/i.test(e.message) && i + 1 < modes.length) continue;
+        if (!canSwitch(e)) throw e;
+        break;
+      }
+      let result: ModelReceipt;
+      try {
+        result = { ...geminiToReceipt(geminiText(json)), model };
+      } catch (e) {
+        last = e;
+        break; // malformed or incomplete response: try the next model
+      }
+      const named = namedCount(result);
+      if (named > 0 && (!best || named > namedCount(best))) best = result;
+      // Accept normal results immediately. A genuinely unnamed line can remain for review.
+      if (named > 0 && named * 2 >= result.items.length) return result;
+      last = new Error('Gemini n’a pas reconnu suffisamment de noms. Réessaie avec une photo nette.');
       break;
-    } catch (e) {
-      if (i === modes.length - 1 || !(e instanceof GeminiError) || e.status !== 400 || /api key|image/i.test(e.message)) throw e;
     }
   }
-  if (!out) throw new Error('Gemini a échoué.');
-  return { ...geminiToReceipt(geminiText(out.json)), model: out.model };
+  if (best) return best;
+  throw last;
 }
