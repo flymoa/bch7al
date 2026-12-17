@@ -97,7 +97,7 @@ export default function Products() {
             initialNumToRender={14}
             onEndReachedThreshold={0.6}
             onEndReached={() => { if (current && !pending.current && total !== null && cursor.current < total) void fetchPage(false, epoch.current); }}
-            ListFooterComponent={loading ? <ActivityIndicator color={colors.primary} style={{ padding: space.md }} /> : failure ? <Button kind="outline" label="Réessayer" onPress={() => { void fetchPage(!current, epoch.current); }} /> : current && total !== null && cursor.current < total ? <Button kind="outline" label="Afficher plus" onPress={() => { void fetchPage(false, epoch.current); }} /> : null}
+            ListFooterComponent={loading ? <ActivityIndicator color={colors.primary} style={{ padding: space.md }} /> : failure ? <Button kind="outline" label="Réessayer" onPress={() => { void fetchPage(!current, epoch.current); }} /> : current && total !== null && cursor.current < total ? <Button kind="outline" label="Afficher plus" onPress={() => { void fetchPage(false, epoch.current); }} /> : undefined}
             ListEmptyComponent={current && !loading ? (
               <Text style={[t.body, st.none]}>{failure ? `Erreur de lecture : ${failure}` : sort === 'moves' && !search ? "Aucun prix n'a monté à ton dernier achat. Mzyan." : `Aucun produit ne correspond à « ${search.trim()} ».`}</Text>
             ) : undefined}
