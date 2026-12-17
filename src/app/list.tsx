@@ -24,8 +24,14 @@ export default function ShoppingList() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     refresh();
-    listProducts(db, '', 'frequent').then(setProducts);
   }, [db, refresh]);
+  useEffect(() => {
+    let alive = true;
+    const timer = setTimeout(() => {
+      listProducts(db, name, 'frequent', 30).then(rows => { if (alive) setProducts(rows); }).catch(() => {});
+    }, 150);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [db, name]);
 
   const add = async (value: string) => {
     if (!productKey(value)) return;
@@ -43,7 +49,6 @@ export default function ShoppingList() {
   const inList = new Set(plan.lines.map((l) => productKey(l.name)));
   const suggestions = products
     .filter((p) => !inList.has(productKey(p.name)) && !/timbre/i.test(p.name))
-    .filter((p) => (typed.length >= 2 ? productKey(p.name).includes(typed) : true))
     .slice(0, typed.length >= 2 ? 6 : 4);
   const done = plan.lines.filter((l) => l.done).length;
   const stores = plan.stores.slice(0, 3);

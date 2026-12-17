@@ -247,6 +247,46 @@ export function basePrice(unitPrice: number, unit: string, name: string): { pric
   return { price: unitPrice / size.amount, base: size.base };
 }
 
+/** Known conflicts only. Missing details are NOT proof of equivalence. */
+export function productConflict(a: { name: string; unit?: string }, b: { name: string; unit?: string }): string | null {
+  if (a.unit && b.unit && a.unit !== b.unit) return 'Unités d’achat différentes.';
+  // Do not guess at fractional or multiple ambiguous size expressions.
+  const format = (name: string) => {
+    const text = name.toLowerCase().replace(/[\u0660-\u0669]/g, x => String(x.charCodeAt(0) - 0x660))
+      .replace(/كيلوغرام|كيلو|كغ/g, 'kg').replace(/غرام|غ(?=\s|$)/g, 'g')
+      .replace(/مللتر|مل(?=\s|$)/g, 'ml').replace(/لتر|ل(?=\s|$)/g, 'l');
+    if (/\d\s*\/\s*\d/.test(text)) return null;
+    const re = /(?:(\d{1,3})\s*[x×*]\s*)?(\d+(?:[.,]\d+)?)\s*(kg|kilo|grs?|g|litres?|lt|cl|ml|l)(?=[^a-z]|$)/g;
+    const matches = [...text.matchAll(re)];
+    if (matches.length !== 1) return null;
+    const m = matches[0];
+    const size = packSize(m[2] + m[3]);
+    return size ? { ...size, count: Number(m[1] ?? 1) } : null;
+  };
+  const x = format(a.name), y = format(b.name);
+  if (x && y && (x.base !== y.base || Math.abs(x.amount - y.amount) > 0.00001 || x.count !== y.count)) {
+    return 'Contenances ou formats différents.';
+  }
+  const variant = (name: string) => {
+    const k = productKey(name);
+    if (/\b(?:demi ecreme|semi ecreme|demi ecr|semi ecr)\b/.test(k)) return 'demi';
+    if (/\b(?:ecreme|ecr)\b/.test(k)) return 'ecreme';
+    if (/\bentier\b/.test(k)) return 'entier';
+    return null;
+  };
+  const av = variant(a.name), bv = variant(b.name);
+  if (av && bv && av !== bv) return 'Variantes différentes.';
+  const sugar = (name: string) => {
+    const k = productKey(name);
+    if (/\b(?:zero|sans sucre|sugar free)\b/.test(k)) return 'zero';
+    if (/\b(?:original|classique|avec sucre)\b/.test(k)) return 'regular';
+    return null;
+  };
+  const az = sugar(a.name), bz = sugar(b.name);
+  if (az && bz && az !== bz) return 'Variantes différentes.';
+  return null;
+}
+
 // ---- « Même produit que … ? » ----
 
 const SIZE_TOKEN = /^\d+([.,]\d+)?(kg|g|gr|l|cl|ml)?$|^x\d+$/;
@@ -262,12 +302,13 @@ export function similarity(a: string, b: string): number {
 }
 
 /** The known product a receipt name most likely is, if any is close enough to ask. */
-export function closestName<T extends { name: string }>(name: string, known: T[], min = 0.6): T | null {
+export function closestName<T extends { name: string; unit?: string }>(name: string, known: T[], min = 0.6, unit?: string): T | null {
   let best: T | null = null;
   let score = min;
   const key = productKey(name);
   for (const k of known) {
     if (productKey(k.name) === key) return null; // exact: no question to ask
+    if (productConflict({ name, unit }, k)) continue;
     const s = similarity(name, k.name);
     if (s > score || (s === score && best === null)) {
       if (s >= min) { best = k; score = s; }

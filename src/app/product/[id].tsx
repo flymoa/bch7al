@@ -7,11 +7,12 @@ import { Alert } from '@/alert';
 import { FadeIn } from '@/components/motion';
 import { showToast } from '@/components/toast';
 import { Button, Empty, Field, Group, IconButton, Pill, PriceChip, Row, Screen, SectionHeader, StepChart, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
-import { addListItem, getProduct, listAliases, productHistory, removeAlias, updateProduct, type HistoryRow, type ProductRow } from '@/db';
-import { basePrice, money, perUnit, plural, productKey, shortDate, verdict } from '@/format';
+import { addListItem, findProduct, getProduct, listAliases, mergeProducts, productHistory, removeAlias, updateProduct, type HistoryRow, type ProductRow } from '@/db';
+import { basePrice, money, perUnit, plural, productConflict, productKey, shortDate, verdict } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
 import { bubble, colors, price as pc, sheet, text, UNITS, useTheme } from '@/theme';
 import { radius, size, space } from '@/tokens';
+import { saveMergeCheckpoint } from '@/merge-backup';
 
 const CHART_POINTS = 16;
 
@@ -26,6 +27,9 @@ export default function ProductDetail() {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState('');
   const [unit, setUnit] = useState<string>(UNITS[0]);
+  const [mode, setMode] = useState<'rename' | 'merge'>('rename');
+  const [mergeName, setMergeName] = useState('');
+  const [busy, setBusy] = useState(false);
   const [chartW, setChartW] = useState(0);
 
   const load = useCallback(async () => {
@@ -65,33 +69,66 @@ export default function ProductDetail() {
   for (const h of history) latestByStore.set(h.store, h);
   const stores = [...latestByStore.values()].sort((a, b) => a.unit_price - b.unit_price);
 
-  const startEdit = () => { setName(product.name); setUnit(product.unit); setEditing(true); };
+  const startEdit = () => { setName(product.name); setUnit(product.unit); setMode('rename'); setMergeName(''); setEditing(true); };
   const saveEdit = async () => {
     if (!productKey(name)) return Alert.alert('Nom manquant', 'Écris le nom du produit.');
+    setBusy(true);
     try {
-      const target = await updateProduct(db, product.id, name, unit);
+      await updateProduct(db, product.id, name, unit);
       setEditing(false);
-      if (target !== product.id) {
-        showToast('Produits regroupés : un seul historique');
-        router.replace(`/product/${target}`);
-      } else await load();
+      await load();
     } catch (e) {
       Alert.alert('La modification a échoué', String((e as Error).message ?? e));
-    }
+    } finally { setBusy(false); }
+  };
+  const previewMerge = async () => {
+    if (!productKey(mergeName)) return Alert.alert('Nom manquant', 'Écris le nom exact du produit à conserver.');
+    setBusy(true);
+    try {
+      const target = await findProduct(db, mergeName);
+      if (!target || target.id === product.id) return Alert.alert('Produit introuvable', 'Choisis un autre produit existant.');
+      const conflict = productConflict(product, target);
+      if (conflict) return Alert.alert('Fusion impossible', conflict);
+      Alert.alert('Confirmer la fusion',
+        `${product.name} (${product.n} achats, ${product.unit}) → ${target.name} (${target.n} achats, ${target.unit}).\n\nVérifie la marque, le format et la variante. Les historiques seront regroupés sans changer les montants. Une sauvegarde CSV locale sera créée avant la fusion.`,
+        [{ text: 'Annuler', style: 'cancel' }, { text: 'Fusionner', style: 'destructive', onPress: async () => {
+          setBusy(true);
+          try {
+            await saveMergeCheckpoint(db);
+            const id = await mergeProducts(db, product, target);
+            setEditing(false);
+            showToast('Produits regroupés : un seul historique');
+            router.replace(`/product/${id}`);
+          } catch (e) { Alert.alert('Fusion interrompue', String((e as Error).message ?? e)); }
+          finally { setBusy(false); }
+        } }]);
+    } catch (e) { Alert.alert('Vérification impossible', String((e as Error).message ?? e)); }
+    finally { setBusy(false); }
   };
 
   return (
     <Screen>
-      <TopBar right={<IconButton icon={editing ? 'close' : 'edit'} label={editing ? 'Annuler' : 'Renommer ou regrouper'} onPress={() => (editing ? setEditing(false) : startEdit())} />} />
+      <TopBar right={<IconButton icon={editing ? 'close' : 'edit'} label={editing ? 'Annuler' : 'Renommer ou regrouper'} disabled={busy} onPress={() => (editing ? setEditing(false) : startEdit())} />} />
       <ScrollView contentContainerStyle={st.content} keyboardShouldPersistTaps="handled">
         {editing ? (
           <View style={st.edit}>
-            <Text style={t.label}>NOM DU PRODUIT</Text>
-            <Field accessibilityLabel="Nom du produit" value={name} onChangeText={setName} autoFocus />
-            <Text style={t.label}>VENDU PAR</Text>
-            <View style={st.wrap}>{UNITS.map((u) => <Pill key={u} label={u} active={unit === u} onPress={() => setUnit(u)} />)}</View>
-            <Text style={t.body}>Donne le nom d'un produit qui existe déjà et les deux historiques seront regroupés. L'ancien nom reste reconnu sur les tickets.</Text>
-            <Button label="Enregistrer" icon="check" onPress={saveEdit} />
+            <View style={st.wrap}>
+              <Pill label="Renommer" active={mode === 'rename'} onPress={() => { if (!busy) setMode('rename'); }} />
+              <Pill label="Fusionner" active={mode === 'merge'} onPress={() => { if (!busy) setMode('merge'); }} />
+            </View>
+            {mode === 'rename' ? <>
+              <Text style={t.label}>NOM DU PRODUIT</Text>
+              <Field accessibilityLabel="Nom du produit" value={name} onChangeText={setName} autoFocus />
+              <Text style={t.label}>UNITÉ D’ACHAT PROTÉGÉE</Text>
+              <Text style={t.name}>{unit}</Text>
+              <Text style={t.body}>Pour corriger une unité, modifie les achats concernés dans les courses. Renommer conserve l’historique et ne fusionne aucun produit.</Text>
+              <Button label="Enregistrer" icon="check" onPress={saveEdit} disabled={busy} />
+            </> : <>
+              <Text style={t.label}>PRODUIT À CONSERVER</Text>
+              <Field accessibilityLabel="Nom exact du produit à conserver" value={mergeName} onChangeText={setMergeName} placeholder="Nom du produit existant" />
+              <Text style={t.body}>Fusionne uniquement deux produits identiques. Les unités et formats connus doivent être compatibles.</Text>
+              <Button label="Vérifier la fusion" icon="merge" onPress={previewMerge} disabled={busy} />
+            </>}
           </View>
         ) : (
           <View style={st.head}>

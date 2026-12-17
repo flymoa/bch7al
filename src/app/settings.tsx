@@ -12,6 +12,7 @@ import { Icon, type IconName } from '@/components/icon';
 import { Button, Field, Pill, Screen, TopBar, t } from '@/components/ui';
 import { counts, exportCsv, getPref, importCsv, schemaInfo, setPref as savePref } from '@/db';
 import { geminiCheck } from '@/gemini';
+import { mergeCheckpointFile } from '@/merge-backup';
 import { longDate, money, parseNumber, plural, todayIso } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
 import { colors, sheet, text, useTheme } from '@/theme';
@@ -42,6 +43,7 @@ export default function Settings() {
   const [model, setModel] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [lastBackup, setLastBackup] = useState<string | null>(null);
+  const [hasMergeBackup, setHasMergeBackup] = useState(false);
   const [schema, setSchema] = useState<{ version: number; ok: boolean } | null>(null);
 
   useEffect(() => {
@@ -103,6 +105,7 @@ export default function Settings() {
     setStats(await counts(db));
     setLastBackup(await getPref(db, 'lastBackup'));
     setSchema(await schemaInfo(db).catch(() => null));
+    try { setHasMergeBackup(mergeCheckpointFile().exists); } catch { setHasMergeBackup(false); }
   }, [db]);
   useFocusEffect(
     useCallback(() => {
@@ -128,6 +131,17 @@ export default function Settings() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const exportMergeBackup = async () => {
+    setBusy(true);
+    try {
+      const file = mergeCheckpointFile();
+      if (!file.exists) throw new Error('Aucune sauvegarde avant fusion.');
+      if (!(await Sharing.isAvailableAsync())) throw new Error('Partage indisponible.');
+      await Sharing.shareAsync(file.uri, { mimeType: 'text/csv', dialogTitle: 'Sauvegarde avant la dernière fusion' });
+    } catch (e) { Alert.alert('Sauvegarde indisponible', String((e as Error).message ?? e)); }
+    finally { setBusy(false); }
   };
 
   const doImport = async () => {
@@ -186,6 +200,10 @@ export default function Settings() {
           <Text style={st.status}>{lastBackup ? `Dernière sauvegarde : ${longDate(lastBackup)}` : 'Aucune sauvegarde pour le moment'}</Text>
           <Button label="Sauvegarder mes courses" icon="export" onPress={doExport} disabled={busy} />
           <Button label="Restaurer une sauvegarde" icon="import" kind="outline" onPress={doImport} disabled={busy} />
+          {hasMergeBackup ? <>
+            <Button label="Exporter la sauvegarde avant fusion" icon="export" kind="outline" onPress={exportMergeBackup} disabled={busy} />
+            <Text style={t.meta}>Dernier point de récupération local avant fusion. La restauration remplace les données actuelles ; sauvegarde-les d’abord.</Text>
+          </> : null}
         </Section>
 
         <Section icon="money" title="Budget du mois">

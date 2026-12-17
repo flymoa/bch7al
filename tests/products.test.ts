@@ -3,7 +3,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import * as D from '../src/db';
-import { basePrice, closestName, dh, packSize, ryal, similarity, verdict } from '../src/format';
+import { basePrice, closestName, dh, packSize, productConflict, ryal, similarity, verdict } from '../src/format';
 import { productIcon, storeIcon } from '../src/icons';
 
 function adapter(): any {
@@ -38,6 +38,14 @@ async function main() {
   assert.equal(closestName('LAIT CENTRALE DEMI ECR', known)?.name, 'Lait Centrale 1L');
   assert.equal(closestName('Lait Centrale 1L', known), null, 'exact names need no question');
   assert.equal(closestName('Sardines', known), null);
+  assert.equal(closestName('Huile Lesieur 1L', known), null);
+  assert.equal(productConflict({name:'Farine 500 g'}, {name:'Farine 0.5 kg'}), null);
+  assert.ok(productConflict({name:'Eau 6x1L'}, {name:'Eau 1x6L'}));
+  assert.ok(productConflict({name:'حليب 500 مل'}, {name:'Lait 1L'}));
+  assert.ok(productConflict({name:'Lait entier'}, {name:'Lait écrémé'}));
+  assert.ok(productConflict({name:'Coca Original'}, {name:'Coca Zero'}));
+  assert.ok(productConflict({name:'Riz',unit:'kg'}, {name:'Riz',unit:'pièce'}));
+  assert.equal(closestName('Lait Centrale', [{name:'Lait Centrale 1L',unit:'kg'}], 0.6, 'pièce'), null);
 
   // verdict band ±5 %
   assert.equal(verdict(7.3, 7)!.kind, 'normal');
@@ -74,11 +82,29 @@ async function main() {
 
   // rename keeps the old spelling as an alias; merge moves aliases to the survivor
   const huile = (await D.findProduct(db, 'Huile Lesieur 5L'))!;
+  await D.addListItem(db, huile.name);
   await D.updateProduct(db, huile.id, 'Huile de table 5L', 'pièce');
+  assert.equal((await D.listPlan(db)).lines[0].name, 'Huile de table 5L');
+  assert.ok((await D.listPlan(db)).lines[0].best);
+  await D.removeListItem(db, (await D.listPlan(db)).lines[0].id);
   assert.equal((await D.findProduct(db, 'huile lesieur 5l'))!.id, huile.id);
   const t5 = await D.saveTrip(db, { store: 'BIM', date: '2026-11-03', items: [{ name: 'Lait UHT 1L', unit: 'pièce', qty: 1, unitPrice: 7 }] });
   const uht = (await D.findProduct(db, 'Lait UHT 1L'))!;
-  const survivor = await D.updateProduct(db, uht.id, 'Lait Centrale 1L', 'pièce');
+  await D.addListItem(db, 'Lait UHT 1L');
+  await D.addListItem(db, 'Lait Centrale 1L');
+  await D.addAlias(db, 'حليب سنطرال', milk.id);
+  assert.equal((await D.listProducts(db, 'حليب'))[0].id, milk.id);
+  assert.equal((await D.listProducts(db, 'demi ecr'))[0].id, milk.id);
+  await assert.rejects(D.addAlias(db, 'حليب سنطرال', uht.id), /autre produit/);
+  await assert.rejects(D.updateProduct(db, uht.id, 'حليب سنطرال', 'pièce'), /Nom déjà utilisé/);
+  await assert.rejects(D.updateProduct(db, uht.id, 'Lait Centrale 1L', 'pièce'), /Nom déjà utilisé/);
+  const totalsBefore = await D.listTrips(db);
+  const survivor = await D.mergeProducts(db, uht, milk);
+  assert.deepEqual(await D.listTrips(db), totalsBefore);
+  assert.equal((await D.listPlan(db)).lines.length, 1);
+  assert.equal((await D.listPlan(db)).lines[0].name, milk.name);
+  assert.equal(await D.addListItem(db, 'حليب سنطرال'), false);
+  assert.ok((await D.listPlan(db)).lines[0].best);
   assert.equal(survivor, milk.id);
   assert.equal((await D.findProduct(db, 'lait uht 1l'))!.id, milk.id, 'merged name points at the survivor');
 
@@ -91,6 +117,8 @@ async function main() {
   const milk2 = (await D.findProduct(db2, 'LAIT CENTRALE DEMI ECR'))!;
   assert.equal(milk2.name, 'Lait Centrale 1L');
   assert.equal((await D.productHistory(db2, milk2.id)).filter((h) => h.promo).length, 1);
+  assert.deepEqual(await D.productHistory(db2, milk2.id), await D.productHistory(db, milk.id));
+  assert.equal((await D.listProducts(db2, 'حليب'))[0].id, milk2.id);
 
   // month: price effect = (now − before) × qty
   const nov = await D.monthStats(db, '2026-11');

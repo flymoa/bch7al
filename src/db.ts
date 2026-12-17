@@ -1,7 +1,7 @@
 // All database access lives here. Only type imports from expo-sqlite, so the
 // logic can be exercised in Node with any object exposing the same methods.
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { cleanName, hasArabicLetters, productKey, parseCsv, parseNumber, toCsv, verdict, type Verdict } from './format';
+import { cleanName, hasArabicLetters, productKey, productConflict, parseCsv, parseNumber, toCsv, verdict, type Verdict } from './format';
 
 export type Db = SQLiteDatabase;
 
@@ -225,13 +225,7 @@ async function productId(db: Db, name: string, unit: string): Promise<number> {
     (await db.getFirstAsync<{ id: number; unit: string }>('SELECT p.id, p.unit FROM aliases a JOIN products p ON p.id = a.product_id WHERE a.key = ?', [key]));
   if (found && found.unit === unit) return found.id;
   if (found) {
-    // Unit changed (e.g. pièce -> paquet). With no other purchase recorded, just switch the unit;
-    // otherwise keep old prices comparable and note this one apart, as "Name (unit)".
-    const used = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM items WHERE product_id = ?', [found.id]);
-    if (!used?.n) {
-      await db.runAsync('UPDATE products SET unit = ? WHERE id = ?', [unit, found.id]);
-      return found.id;
-    }
+    // Do not reinterpret historical units, including during trip editing.
     return productId(db, `${clean} (${unit})`, unit);
   }
   const res = await db.runAsync('INSERT INTO products (name, key, unit) VALUES (?, ?, ?)', [clean, key, unit]);
@@ -265,9 +259,11 @@ export async function listProducts(db: Db, search = '', order: 'name' | 'frequen
     order === 'frequent' ? 'n DESC, p.name'
     : order === 'recent' ? '(SELECT MAX(t.date) FROM items i JOIN trips t ON t.id = i.trip_id WHERE i.product_id = p.id) DESC, p.name'
     : 'p.name COLLATE NOCASE';
+  if (!key) return db.getAllAsync<ProductRow>(`${PRODUCT_SELECT} ORDER BY ${orderBy} LIMIT ?`, [limit]);
+  const pattern = '%' + key.replace(/[%_]/g, '') + '%';
   return db.getAllAsync<ProductRow>(
-    `${PRODUCT_SELECT} WHERE p.key LIKE ? ORDER BY ${orderBy} LIMIT ?`,
-    ['%' + key.replace(/[%_]/g, '') + '%', limit],
+    `${PRODUCT_SELECT} WHERE p.key LIKE ? OR EXISTS (SELECT 1 FROM aliases a WHERE a.product_id = p.id AND a.key LIKE ?) ORDER BY ${orderBy} LIMIT ?`,
+    [pattern, pattern, limit],
   );
 }
 
@@ -284,32 +280,73 @@ export async function productHistory(db: Db, id: number): Promise<HistoryRow[]> 
   );
 }
 
-/**
- * Renames a product and/or changes its unit. If the new name matches another
- * product, the two are merged and the id of the surviving product is returned.
- */
+/** Move shopping-list references when a confirmed identity changes. If both
+ * spellings were listed, keep one unchecked entry when either was unchecked. */
+async function syncProductList(db: Db, id: number, name: string, key: string) {
+  const rows = await db.getAllAsync<{ id: number; done: number }>(
+    'SELECT id, done FROM list_items WHERE key = ? OR key IN (SELECT key FROM aliases WHERE product_id = ?) ORDER BY id', [key, id]);
+  if (!rows.length) return;
+  const keep = rows[0].id;
+  for (const r of rows.slice(1)) await db.runAsync('DELETE FROM list_items WHERE id = ?', [r.id]);
+  await db.runAsync('UPDATE list_items SET name = ?, key = ?, done = ? WHERE id = ?', [name, key, rows.every(r => !!r.done) ? 1 : 0, keep]);
+}
+
+type ProductIdentity = { id: number; name: string; key: string; unit: string };
+const identity = (db: Db, id: number) => db.getFirstAsync<ProductIdentity>('SELECT id, name, key, unit FROM products WHERE id = ?', [id]);
+
+/** Rename only. Never merge or reinterpret existing purchases implicitly. */
 export async function updateProduct(db: Db, id: number, name: string, unit: string): Promise<number> {
-  const clean = cleanName(name);
-  const key = productKey(clean);
-  if (!key) throw new Error('Nom vide');
-  const old = await db.getFirstAsync<{ key: string }>('SELECT key FROM products WHERE id = ?', [id]);
-  const other = await db.getFirstAsync<{ id: number }>('SELECT id FROM products WHERE key = ? AND id <> ?', [key, id]);
-  if (other) {
-    await db.withTransactionAsync(async () => {
-      await db.runAsync('UPDATE items SET product_id = ? WHERE product_id = ?', [other.id, id]);
-      await db.runAsync('UPDATE aliases SET product_id = ? WHERE product_id = ?', [other.id, id]);
-      await db.runAsync('DELETE FROM products WHERE id = ?', [id]);
-      // the old spelling now finds the product it was merged into
-      if (old?.key) await db.runAsync('INSERT OR REPLACE INTO aliases (key, product_id) VALUES (?, ?)', [old.key, other.id]);
-    });
-    return other.id;
-  }
+  const clean = cleanName(name), key = productKey(clean);
+  if (!key || STAMP_NAME.test(clean)) throw new Error('Nom de produit invalide.');
   await db.withTransactionAsync(async () => {
-    await db.runAsync('DELETE FROM aliases WHERE key = ?', [key]);
+    const old = await identity(db, id);
+    if (!old) throw new Error('Produit introuvable.');
+    if (old.unit !== unit) {
+      const used = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM items WHERE product_id = ?', [id]);
+      if (used?.n) throw new Error('Unité protégée : corrige les achats concernés dans les courses.');
+    }
+    const conflict = productConflict(old, { name: clean, unit: old.unit });
+    if (conflict) throw new Error(conflict + ' Corrige les achats concernés plutôt que leur historique.');
+    const other = await findProduct(db, clean);
+    if (other && other.id !== id) throw new Error('Nom déjà utilisé. Utilise la fusion explicite si les produits sont identiques.');
+    // An alias collision must not be overwritten, even in an older database.
+    const alias = await db.getFirstAsync<{ product_id: number }>('SELECT product_id FROM aliases WHERE key = ?', [key]);
+    if (alias && alias.product_id !== id) throw new Error('Ce libellé appartient déjà à un autre produit.');
+    await db.runAsync('DELETE FROM aliases WHERE key = ? AND product_id = ?', [key, id]);
     await db.runAsync('UPDATE products SET name = ?, key = ?, unit = ? WHERE id = ?', [clean, key, unit, id]);
-    if (old?.key && old.key !== key) await db.runAsync('INSERT OR REPLACE INTO aliases (key, product_id) VALUES (?, ?)', [old.key, id]);
+    if (old.key !== key) await db.runAsync('INSERT OR IGNORE INTO aliases (key, product_id) VALUES (?, ?)', [old.key, id]);
+    await syncProductList(db, id, clean, key);
   });
   return id;
+}
+
+/** Explicit, transactional merge of user-confirmed identical products.
+ * The caller must create a recovery backup first. No prices or quantities are changed.
+ * Expected names/units protect the reviewed preview against concurrent changes.
+ */
+export async function mergeProducts(db: Db, source: Pick<ProductRow, 'id' | 'name' | 'unit'>, target: Pick<ProductRow, 'id' | 'name' | 'unit'>): Promise<number> {
+  if (source.id === target.id) throw new Error('Choisis deux produits différents.');
+  await db.withTransactionAsync(async () => {
+    const a = await identity(db, source.id), b = await identity(db, target.id);
+    if (!a || !b || a.name !== source.name || b.name !== target.name || a.unit !== source.unit || b.unit !== target.unit) throw new Error('Produit modifié. Recommence la vérification.');
+    const conflict = productConflict(a, b);
+    if (conflict) throw new Error(conflict);
+    if (STAMP_NAME.test(a.name) || STAMP_NAME.test(b.name)) throw new Error('Produit invalide.');
+    const aliases = await db.getAllAsync<{ key: string }>('SELECT key FROM aliases WHERE product_id = ?', [a.id]);
+    const oldKeyOwner = await db.getFirstAsync<{ product_id: number }>('SELECT product_id FROM aliases WHERE key = ?', [a.key]);
+    if (oldKeyOwner && oldKeyOwner.product_id !== a.id && oldKeyOwner.product_id !== b.id) throw new Error('Alias en conflit. Aucune fusion.');
+    for (const alias of aliases) {
+      const owner = await db.getFirstAsync<{ id: number }>('SELECT id FROM products WHERE key = ?', [alias.key]);
+      if (owner && owner.id !== a.id && owner.id !== b.id) throw new Error('Alias en conflit. Aucune fusion.');
+    }
+    await db.runAsync('UPDATE items SET product_id = ? WHERE product_id = ?', [b.id, a.id]);
+    await db.runAsync('UPDATE aliases SET product_id = ? WHERE product_id = ?', [b.id, a.id]);
+    await db.runAsync('DELETE FROM products WHERE id = ?', [a.id]);
+    await db.runAsync('DELETE FROM aliases WHERE key = ? AND product_id = ?', [b.key, b.id]);
+    await db.runAsync('INSERT OR IGNORE INTO aliases (key, product_id) VALUES (?, ?)', [a.key, b.id]);
+    await syncProductList(db, b.id, b.name, b.key);
+  });
+  return target.id;
 }
 
 // ---------- aliases: other spellings of a product ----------
@@ -319,8 +356,11 @@ export async function addAlias(db: Db, name: string, productIdValue: number): Pr
   const key = productKey(cleanName(name));
   if (!key) return;
   const own = await db.getFirstAsync<{ id: number }>('SELECT id FROM products WHERE key = ?', [key]);
-  if (own) return; // a real product has this exact name
-  await db.runAsync('INSERT OR REPLACE INTO aliases (key, product_id) VALUES (?, ?)', [key, productIdValue]);
+  if (own && own.id !== productIdValue) throw new Error('Ce libellé appartient déjà à un autre produit.');
+  if (own) return;
+  const existing = await db.getFirstAsync<{ product_id: number }>('SELECT product_id FROM aliases WHERE key = ?', [key]);
+  if (existing && existing.product_id !== productIdValue) throw new Error('Ce libellé appartient déjà à un autre produit.');
+  await db.runAsync('INSERT OR IGNORE INTO aliases (key, product_id) VALUES (?, ?)', [key, productIdValue]);
 }
 
 export async function listAliases(db: Db, productIdValue: number): Promise<string[]> {
@@ -337,7 +377,7 @@ export async function findProduct(db: Db, name: string): Promise<ProductRow | nu
   const key = productKey(cleanName(name));
   if (!key) return null;
   return db.getFirstAsync<ProductRow>(
-    `${PRODUCT_SELECT} WHERE p.key = ? OR p.id = (SELECT product_id FROM aliases WHERE key = ?)`,
+    `${PRODUCT_SELECT} WHERE p.id = COALESCE((SELECT id FROM products WHERE key = ?), (SELECT product_id FROM aliases WHERE key = ?))`,
     [key, key],
   );
 }
@@ -345,8 +385,12 @@ export async function findProduct(db: Db, name: string): Promise<ProductRow | nu
 /** The last few prices of every product, oldest first, for the list sparklines. */
 export async function recentPrices(db: Db, per = 8): Promise<Record<number, number[]>> {
   const rows = await db.getAllAsync<{ product_id: number; unit_price: number }>(
-    `SELECT i.product_id, i.unit_price FROM items i JOIN trips t ON t.id = i.trip_id ORDER BY t.date DESC, i.id DESC`,
-    [],
+    `SELECT product_id, unit_price FROM (
+       SELECT i.product_id, i.unit_price, t.date, i.id,
+         ROW_NUMBER() OVER (PARTITION BY i.product_id ORDER BY t.date DESC, i.id DESC) AS rn
+       FROM items i JOIN trips t ON t.id = i.trip_id
+     ) WHERE rn <= ? ORDER BY date DESC, id DESC`,
+    [Math.max(0, Math.floor(per))],
   );
   const out: Record<number, number[]> = {};
   for (const r of rows) {
@@ -425,15 +469,26 @@ async function scannedProductId(db: Db, it: NewItem): Promise<number> {
   if (original.key !== oldKey && oldAlias?.product_id !== original.id) throw new Error('Produit modifié : vérifie le ticket.');
   // A repeated line may already have renamed this product earlier in the same save.
   if ((!from.confirmed && (!hasArabicLetters(original.name) || hasArabicLetters(it.name))) || !newKey || original.key === newKey) return original.id;
+  const conflict = productConflict(original, { name: it.name, unit: it.unit });
+  if (conflict) {
+    if (from.confirmed) throw new Error(conflict);
+    return original.id;
+  }
   const other = await findProduct(db, it.name);
   if (other && other.id !== original.id) {
     if (from.confirmed) throw new Error('Ce nom appartient déjà à un autre produit. Aucun historique fusionné.');
     return original.id;
   }
   // The new key may already be this product's alias; promote it to the canonical key.
+  const alias = await db.getFirstAsync<{ product_id: number }>('SELECT product_id FROM aliases WHERE key = ?', [newKey]);
+  if (alias && alias.product_id !== original.id) {
+    if (from.confirmed) throw new Error('Alias en conflit.');
+    return original.id;
+  }
   await db.runAsync('DELETE FROM aliases WHERE key = ? AND product_id = ?', [newKey, original.id]);
   await db.runAsync('UPDATE products SET name = ?, key = ? WHERE id = ?', [cleanName(it.name), newKey, original.id]);
   await db.runAsync('INSERT OR IGNORE INTO aliases (key, product_id) VALUES (?, ?)', [original.key, original.id]);
+  await syncProductList(db, original.id, cleanName(it.name), newKey);
   return original.id;
 }
 
@@ -746,16 +801,18 @@ export type ListPlan = { lines: ListLine[]; stores: StorePlan[]; todo: number; k
 /** Adds an article to the list. Returns false when it is already there (it is then un-ticked). */
 export async function addListItem(db: Db, name: string): Promise<boolean> {
   const clean = cleanName(name);
-  const key = productKey(clean);
+  const product = await findProduct(db, clean);
+  const display = product?.name ?? clean;
+  const key = productKey(display);
   if (!key) throw new Error('Nom vide');
-  const found = await db.getFirstAsync<{ id: number }>('SELECT id FROM list_items WHERE key = ?', [key]);
+  const found = product
+    ? await db.getFirstAsync<{ id: number }>('SELECT id FROM list_items WHERE key = ? OR key IN (SELECT key FROM aliases WHERE product_id = ?) ORDER BY id LIMIT 1', [key, product.id])
+    : await db.getFirstAsync<{ id: number }>('SELECT id FROM list_items WHERE key = ?', [key]);
   if (found) {
     await db.runAsync('UPDATE list_items SET done = 0 WHERE id = ?', [found.id]);
     return false;
   }
-  // An article already bought keeps the spelling of its price history.
-  const product = await db.getFirstAsync<{ name: string }>('SELECT name FROM products WHERE key = ?', [key]);
-  await db.runAsync('INSERT INTO list_items (name, key) VALUES (?, ?)', [product?.name ?? clean, key]);
+  await db.runAsync('INSERT INTO list_items (name, key) VALUES (?, ?)', [display, key]);
   return true;
 }
 
@@ -784,9 +841,10 @@ export async function listCount(db: Db): Promise<number> {
 export async function listPlan(db: Db): Promise<ListPlan> {
   const rows = await db.getAllAsync<ListRow & { key: string }>('SELECT id, name, key, done FROM list_items ORDER BY done, id', []);
   const prices = await db.getAllAsync<{ key: string; unit: string; store: string; price: number }>(
-    `SELECT p.key, p.unit, s.name AS store, i.unit_price AS price
-     FROM items i JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id JOIN products p ON p.id = i.product_id
-     WHERE p.key IN (SELECT key FROM list_items) ORDER BY t.date DESC, i.id DESC`,
+    `SELECT l.key, p.unit, s.name AS store, i.unit_price AS price
+     FROM list_items l JOIN products p ON p.id = COALESCE((SELECT id FROM products WHERE key = l.key), (SELECT product_id FROM aliases WHERE key = l.key))
+     JOIN items i ON i.product_id = p.id JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id
+     ORDER BY t.date DESC, i.id DESC`,
     [],
   );
   const latest = new Map<string, { unit: string; prices: Record<string, number> }>();

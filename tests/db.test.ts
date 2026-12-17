@@ -108,14 +108,17 @@ async function main() {
   assert.equal((await D.listProducts(db, 'lait')).length, 0);
   const t4 = await D.saveTrip(db, { store: 'Hanout', date: '2026-11-11', items: [{ name: 'Lait Centrale 1L', unit: 'pièce', qty: 2, unitPrice: 7.8 }] });
 
-  // rename, then merge by renaming onto an existing product
+  // Rename is safe; unit changes and cross-product merging are rejected.
   const lait = (await D.listProducts(db, 'lait'))[0];
-  assert.equal(await D.updateProduct(db, lait.id, 'Lait entier 1L', 'L'), lait.id);
-  assert.equal((await D.getProduct(db, lait.id))!.unit, 'L');
-  const merged = await D.updateProduct(db, tomates.id, 'huile lesieur 5L', 'kg');
-  assert.equal(merged, huile.id);
-  assert.equal(await D.getProduct(db, tomates.id), null);
-  assert.equal((await D.getProduct(db, huile.id))!.n, 4);
+  const protectedTotal = await D.monthSummary(db, '2026-11');
+  await assert.rejects(D.updateProduct(db, lait.id, 'Lait entier 1L', 'L'), /Unité protégée/);
+  assert.equal(await D.updateProduct(db, lait.id, 'Lait entier 1L', 'pièce'), lait.id);
+  assert.equal((await D.getProduct(db, lait.id))!.unit, 'pièce');
+  await assert.rejects(D.updateProduct(db, tomates.id, 'huile lesieur 5L', 'kg'), /Nom déjà utilisé/);
+  await assert.rejects(D.mergeProducts(db, tomates, huile), /Unités/);
+  assert.ok(await D.getProduct(db, tomates.id));
+  assert.equal((await D.getProduct(db, huile.id))!.n, 2);
+  assert.deepEqual(await D.monthSummary(db, '2026-11'), protectedTotal);
 
   // backup round trip
   const before = await D.exportCsv(db);
