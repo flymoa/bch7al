@@ -9,7 +9,7 @@ import { showToast } from '@/components/toast';
 import { Button, Empty, Field, Group, IconButton, Screen, ScreenTitle, s as ui, t } from '@/components/ui';
 import { addListItem, clearListDone, listPlan, listProducts, removeListItem, setListDone, type ListLine, type ListPlan, type ProductRow } from '@/db';
 import { money, moneyShort, plural, productKey } from '@/format';
-import { PRICE_FRESH_DAYS } from '@/pricing';
+import { priceAgeLabel } from '@/pricing';
 import { useSQLiteContext } from '@/sqlite';
 import { bubble, colors, sheet, text, useTheme } from '@/theme';
 import { radius, size, space } from '@/tokens';
@@ -107,7 +107,7 @@ export default function ShoppingList() {
                     })}
                   </View>
                 ) : null}
-                <Text style={st.heroSmall}>Prix hors promo des {PRICE_FRESH_DAYS} derniers jours, pour 1 unité de chaque article.</Text>
+                <Text style={st.heroSmall}>{shown.recent} prix récents · {shown.covered - shown.recent} à actualiser ou anciens. Estimation hors promo, 1 unité par article.</Text>
               </View>
             </Pop>
           ) : null}
@@ -118,8 +118,8 @@ export default function ShoppingList() {
             <Group>
               {plan.lines.map((l, i) => {
                 const here = shown ? l.prices[shown.store] : undefined;
-                const p = here ?? l.best?.price;
-                const at = here !== undefined && shown ? shown.store : l.best?.store;
+                const p = shown ? here : l.best?.price;
+                const at = shown ? (here !== undefined ? shown.store : undefined) : l.best?.store;
                 const cheapest = !!l.best && p === l.best.price && Object.keys(l.prices).length > 1;
                 return (
                   <View key={l.id} style={st.line}>
@@ -129,7 +129,7 @@ export default function ShoppingList() {
                       <View style={ui.flex}>
                         <Text style={[t.name, !!l.done && st.struck]} numberOfLines={1}>{l.name}</Text>
                         <Text style={[t.meta, !l.done && cheapest && st.best]} numberOfLines={1}>
-                          {l.done ? 'pris' : at ? (cheapest ? `${at} · le moins cher` : at) : 'pas de prix récent hors promo'}
+                          {l.done ? 'pris' : at ? `${at} · ${priceAgeLabel(l.dates[at])}${cheapest ? ' · moins cher noté' : ''}` : 'pas de prix hors promo connu ici'}
                         </Text>
                       </View>
                       {p !== undefined ? <Text style={[t.price, !!l.done && st.dim]}>{money(p)}</Text> : null}

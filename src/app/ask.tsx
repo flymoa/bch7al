@@ -9,7 +9,7 @@ import { showToast } from '@/components/toast';
 import { Bars, Button, Empty, Field, Group, IconButton, Row, Screen, StepChart, Tile, s as ui, t } from '@/components/ui';
 import { addListItem, getProduct, listProducts, productHistory, type HistoryRow, type ProductRow } from '@/db';
 import { basePrice, money, parseNumber, pct, perUnit, plural, ryal, shortDate, todayIso, verdict } from '@/format';
-import { PRICE_FRESH_DAYS, priceReference, storePriceObservations } from '@/pricing';
+import { priceAgeLabel, priceReference, storePriceObservations } from '@/pricing';
 import { useSQLiteContext } from '@/sqlite';
 import { bubble, bubbleRight, colors, price as pc, sheet, text, useTheme } from '@/theme';
 import { size, space } from '@/tokens';
@@ -88,15 +88,15 @@ export default function Ask() {
               </Pop>
               <Pop>
                 <View style={st.answer} accessible accessibilityLabel={display ? `${money(display.price)} dirhams chez ${display.store}` : "Pas de prix disponible"}>
-                  <Text style={st.answerOver}>{best ? (comparable > 1 ? 'MOINS CHER NOTÉ HORS PROMO' : 'PRIX RÉCENT HORS PROMO') : 'DERNIER PRIX NOTÉ'}</Text>
+                  <Text style={st.answerOver}>{best ? (comparable > 1 ? 'MOINS CHER NOTÉ HORS PROMO' : 'PRIX NOTÉ HORS PROMO') : 'DERNIER PRIX NOTÉ'}</Text>
                   <View style={st.answerRow}>
                     <Text style={st.answerPrice} adjustsFontSizeToFit numberOfLines={1}>{display ? money(display.price) : '—'}</Text>
                     <Text style={st.answerUnit}>DH{perUnit(picked.unit)}</Text>
                   </View>
-                  {display ? <Text style={st.answerMeta}>chez <Text style={st.strong}>{display.store}</Text> · le {shortDate(display.date)}{display.promo ? ' · promo' : ''}</Text> : null}
+                  {display ? <Text style={st.answerMeta}>chez <Text style={st.strong}>{display.store}</Text> · le {shortDate(display.date)}{display.promo ? ' · promo' : ` · ${priceAgeLabel(display.date, asOf)}`}</Text> : null}
                   <Text style={st.answerSmall}>
-                    {usual !== null ? `Habituel : ${money(usual)} DH` : 'Référence insuffisante'}
-                    {!best ? ' · aucun prix récent hors promo' : ''}
+                    {usual !== null ? `${reference.count === 1 ? 'Dernière référence' : 'Habituel'} : ${money(usual)} DH${reference.count < 3 ? ' · historique limité' : ''}` : 'Référence insuffisante'}
+                    {!best ? ' · aucun prix hors promo' : ''}
                     {base && picked.unit !== base.base ? ` · ${money(base.price)} DH/${base.base}` : ''}
                     {picked.unit === 'kg' && display ? ` · ${ryal(display.price)}` : ''}
                   </Text>
@@ -131,7 +131,7 @@ export default function Ask() {
                     </View>
                   </Pop>
                 ) : (
-                  <Text style={t.body}>{usual === null ? `Il faut des achats hors promo sur 2 jours distincts dans les ${PRICE_FRESH_DAYS} derniers jours.` : 'Écris le prix affiché pour le comparer.'}</Text>
+                  <Text style={t.body}>{usual === null ? 'Il faut au moins un achat hors promo.' : 'Écris le prix affiché pour le comparer.'}</Text>
                 )}
               </View>
 
@@ -139,7 +139,7 @@ export default function Ask() {
                 <FadeIn index={1}>
                   <View style={st.card}>
                     <Text style={st.cardTitle}>Ailleurs</Text>
-                    <Bars rows={others.map((w) => ({ key: w.store, label: w.store, value: w.price, meta: `le ${shortDate(w.date)}${w.promo ? ' · promo' : ''}${!w.eligible ? ' · historique' : ''}` }))} />
+                    <Bars rows={others.map((w) => ({ key: w.store, label: w.store, value: w.price, meta: `le ${shortDate(w.date)}${w.promo ? ' · promo' : ''}${!w.eligible ? ' · historique' : ` · ${priceAgeLabel(w.date, asOf)}`}` }))} />
                   </View>
                 </FadeIn>
               ) : null}

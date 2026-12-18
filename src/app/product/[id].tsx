@@ -9,7 +9,7 @@ import { showToast } from '@/components/toast';
 import { Button, Empty, Field, Group, IconButton, Pill, PriceChip, Row, Screen, SectionHeader, StepChart, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
 import { addListItem, getProduct, listAliases, mergeCandidates, mergeProducts, productHistory, removeAlias, updateProduct, type HistoryRow, type ProductRow } from '@/db';
 import { basePrice, money, perUnit, plural, productConflict, productKey, shortDate, verdict } from '@/format';
-import { priceReference, storePriceObservations } from '@/pricing';
+import { priceAgeLabel, priceReference, storePriceObservations } from '@/pricing';
 import { useSQLiteContext } from '@/sqlite';
 import { bubble, colors, price as pc, sheet, text, UNITS, useTheme } from '@/theme';
 import { radius, size, space } from '@/tokens';
@@ -175,6 +175,7 @@ export default function ProductDetail() {
               {base && product.unit !== base.base ? <Text style={t.meta}>soit {money(base.price)} DH/{base.base}</Text> : null}
             </View>
             <Text style={t.meta}>Dernier achat le {shortDate(last.date)} chez {last.store}</Text>
+            {referenceNow.usual !== null ? <Text style={t.meta}>{referenceNow.count === 1 ? 'Dernière référence' : 'Prix habituel'} : {money(referenceNow.usual)} DH{referenceNow.count < 3 ? ' · historique limité' : ''}</Text> : null}
           </View>
         )}
 
@@ -224,9 +225,9 @@ export default function ProductDetail() {
               label={`${h.store}, ${money(h.price)} dirhams`}
               leading={<Tile kind="store" text={h.store} />}
               title={h.store}
-              meta={`${shortDate(h.date)}${h.promo ? " · promo" : ""}${!h.eligible ? " · historique" : ""}`}
+              meta={`${shortDate(h.date)}${h.promo ? " · promo" : ""}${!h.eligible ? " · historique" : ` · ${priceAgeLabel(h.date)}`}`}
               price={money(h.price)}
-              chip={i === 0 && eligible.length > 1 && eligible[1].price > h.price ? <PriceChip dir="down" label="Le moins cher" /> : null}
+              chip={i === 0 && eligible.length > 1 && eligible[1].price > h.price ? <PriceChip dir="down" label="Moins cher noté" /> : null}
             />
           ))}
         </Group>

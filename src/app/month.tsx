@@ -119,7 +119,7 @@ export default function Month() {
 
         <SectionHeader title="Évolution de tes prix" />
         {stats.inflation === null ? (
-          <Text style={[t.body, st.sub]}>Pas assez de prix hors promo récents pour comparer ce mois.</Text>
+          <Text style={[t.body, st.sub]}>Pas assez de prix hors promo antérieurs pour comparer ce mois.</Text>
         ) : (
           <>
             <View style={st.infl}>

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import * as D from '../src/db';
-import { priceReference, storePriceObservations, freshPriceDate } from '../src/pricing';
+import { priceReference, storePriceObservations, freshPriceDate, priceAgeLabel } from '../src/pricing';
 import { basePrice, packSize, verdict } from '../src/format';
 const mk = () => { const raw = new DatabaseSync(':memory:'); return { raw, db: { async execAsync(s: string) { raw.exec(s); }, async runAsync(s: string, p: any[] = []) { const r = raw.prepare(s).run(...p); return { lastInsertRowId: Number(r.lastInsertRowid), changes: Number(r.changes) }; }, async getAllAsync(s: string, p: any[] = []) { return raw.prepare(s).all(...p).map((r: any) => ({ ...r })); }, async getFirstAsync(s: string, p: any[] = []) { const r = raw.prepare(s).get(...p); return r ? { ...r } : null; }, async withTransactionAsync(f: any) { raw.exec('BEGIN'); try { await f(); raw.exec('COMMIT'); } catch (e) { raw.exec('ROLLBACK'); throw e; } } } as any }; };
 const it = (unitPrice: number) => ({ name: 'Lait', unit: 'pièce', qty: 1, unitPrice });
@@ -46,13 +46,13 @@ const it = (unitPrice: number) => ({ name: 'Lait', unit: 'pièce', qty: 1, unitP
   await buy('2026-11-01', 'BIM', 10);
   await buy('2026-11-01', 'BIM', 12, 3); // same day counts once (weighted day price 11.5)
   const early = await buy('2026-11-02', 'BIM', 11);
-  assert.equal(Object.values(await D.tripVerdicts(f.db, early))[0], null);
+  assert.deepEqual(Object.values(await D.tripVerdicts(f.db, early))[0], verdict(11, 6.25));
   await buy('2026-11-03', 'Promo seule', 2, 1, true);
   const later = await buy('2026-11-04', 'Marjane', 13);
   const milk = (await D.findProduct(f.db, 'Lait'))!;
   const h = await D.productHistory(f.db, milk.id);
   const ref = priceReference(h, '2026-11-04', true);
-  assert.deepEqual(ref, { count: 2, usual: 11.25 });
+  assert.deepEqual(ref, { count: 3, usual: 11 });
   assert.deepEqual(Object.values(await D.tripVerdicts(f.db, later))[0], verdict(13, ref.usual));
   await buy('2026-11-05', 'BIM', 3, 1, true);
   await buy('2026-12-18', 'Futur', 0.1);
@@ -60,16 +60,17 @@ const it = (unitPrice: number) => ({ name: 'Lait', unit: 'pièce', qty: 1, unitP
   const snapshot = await D.exportCsv(f.db);
   const stores = await D.pricesByStore(f.db, milk.id, '2026-12-17');
   assert.deepEqual(stores, storePriceObservations(allHistory, '2026-12-17'));
-  assert.deepEqual(stores.filter(x => x.eligible).map(x => [x.store, x.price]), [['BIM', 11], ['Marjane', 13]]);
-  assert.equal(stores.find(x => x.store === 'Ancien')?.eligible, false);
+  assert.deepEqual(stores.filter(x => x.eligible).map(x => [x.store, x.price]), [['Ancien', 1], ['BIM', 11], ['Marjane', 13]]);
+  assert.equal(stores.find(x => x.store === 'Ancien')?.eligible, true);
   assert.equal(stores.find(x => x.store === 'Promo seule')?.promo, true);
   assert.equal(stores.some(x => x.store === 'Futur'), false);
-  assert.equal(priceReference(allHistory, '2027-04-01').usual, null);
+  assert.equal(priceReference(allHistory, '2027-04-01').usual, 11);
   await D.addListItem(f.db, 'Lait');
   const plan = await D.listPlan(f.db, '2026-12-17');
-  assert.deepEqual(plan.lines[0].best, { store: 'BIM', price: 11 });
-  assert.deepEqual(Object.keys(plan.lines[0].prices).sort(), ['BIM', 'Marjane']);
-  assert.equal((await D.listPlan(f.db, '2027-04-01')).lines[0].best, null);
+  assert.deepEqual(plan.lines[0].best, { store: 'Ancien', price: 1 });
+  assert.deepEqual(Object.keys(plan.lines[0].prices).sort(), ['Ancien', 'BIM', 'Marjane']);
+  assert.equal((await D.listPlan(f.db, '2027-04-01')).lines[0].best?.price, 0.1);
+  assert.equal(priceAgeLabel('2026-01-01','2026-12-17'),'très ancien');
   // Pricing is read-only, including promotional history.
   assert.deepEqual(await D.productHistory(f.db, milk.id), allHistory);
   assert.equal((await D.exportCsv(f.db)).rows, snapshot.rows);
