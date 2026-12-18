@@ -15,3 +15,9 @@ Outstanding: authenticated Firebase ID token and App Check verification, sideloa
 concurrency lease and idempotency, counter cleanup, provider attempt limits, payload validation,
 server-side extraction and safe errors, privacy review, Gemini free quota and billing verification,
 Expo native integration, automated tests and real-device regression. No production readiness claim.
+
+## Independent typecheck
+From backend after installing Wrangler, run `npx wrangler types worker-configuration.d.ts` and `npx tsc --noEmit -p tsconfig.json`. Root Expo checks intentionally exclude backend. Do not deploy until both pass.
+
+## Provider quota policy (proposed, not implemented)
+Dashboard free tier: 3.8 Flash 5 RPM / 20 RPD; 3.6 Flash 5 RPM / 20 RPD; 3.5 Flash Lite 15 RPM / 500 RPD; each 250000 TPM. Proposed initial caps: 4 RPM / 16 RPD for each Flash, 12 RPM / 400 RPD for Lite; 100 scans/day global pilot. Count every upstream attempt separately, use provider reset boundaries, keep global scan disabled until implementation and tests. Preserve existing model order until quality comparison.
