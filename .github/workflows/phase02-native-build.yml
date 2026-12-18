@@ -1,0 +1,71 @@
+name: Phase 0.2 Android native build
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: phase02-android-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  native-build:
+    if: github.head_ref == 'phase-0/secure-scan-backend'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install validated dependencies
+        run: npm ci --legacy-peer-deps
+      - name: Prepare compile-only Firebase configuration
+        # This fixture is deliberately invalid for runtime. No real Firebase
+        # configuration or API credentials are needed for the native build.
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const packageName = require('./app.json').expo.android.package;
+          const fixture = {
+            project_info: {
+              project_number: '000000000000',
+              project_id: 'ci-compile-only-invalid',
+              storage_bucket: 'ci-compile-only-invalid.invalid'
+            },
+            client: [{
+              client_info: {
+                mobilesdk_app_id: '1:000000000000:android:0000000000000000000000',
+                android_client_info: { package_name: packageName }
+              },
+              oauth_client: [],
+              api_key: [{ current_key: 'INVALID_COMPILE_ONLY_NOT_A_REAL_KEY' }],
+              services: { appinvite_service: { other_platform_oauth_client: [] } }
+            }],
+            configuration_version: '1'
+          };
+          fs.writeFileSync('google-services.json', JSON.stringify(fixture));
+          NODE
+      - name: Generate Android project
+        run: npx expo prebuild --platform android --no-install
+      - name: Compile debug APK (arm64)
+        working-directory: android
+        shell: bash
+        run: |
+          ./gradlew assembleDebug --no-daemon -Pandroid.kotlinVersion=2.4.21 -PreactNativeArchitectures=arm64-v8a --stacktrace 2>&1 | tee ../android-build.log
+      - name: Preserve build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase02-native-build-log
+          path: android-build.log
+          if-no-files-found: ignore
+          retention-days: 3
+      # Never publish or upload the compile-only APK.
