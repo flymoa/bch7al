@@ -1,5 +1,4 @@
-// Mois (tab) — « Ton mois »: the total, why it moved (prices vs quantities), what rose and
-// fell, where the money went (ranked bars, never a donut) and your own inflation.
+// Mois (tab) — actual expenditure, comparable regular-price movement and estimated price effect.
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
@@ -61,7 +60,6 @@ export default function Month() {
   const older = months[i + 1];
   const newer = i > 0 ? months[i - 1] : undefined;
   const vsPrev = pctChange(stats.prevTotal, stats.total);
-  const diff = stats.total - stats.prevTotal;
   const prevName = monthLabel(older ?? month).replace(/ \d{4}$/, '').toLowerCase();
   const maxWeek = Math.max(...weeks, 1);
   const year = month.slice(0, 4) === currentMonth().slice(0, 4) ? '' : ' ' + month.slice(0, 4);
@@ -89,11 +87,10 @@ export default function Month() {
               <Text style={st.heroText}>{plural(stats.trips, 'course', 'courses')} · {plural(recap.items, 'article', 'articles')}</Text>
               {vsPrev !== null && stats.prevTotal > 0 ? <PriceChip onHero dir={Math.abs(vsPrev) < 0.5 ? 'same' : vsPrev > 0 ? 'up' : 'down'} label={`${vsPrev >= 0 ? '+' : '−'}${pct(vsPrev)} vs ${prevName}`} /> : null}
             </View>
-            {stats.prevTotal > 0 && stats.compared > 0 && Math.abs(diff) >= 1 ? (
+            {stats.compared > 0 && Math.abs(stats.priceEffect) >= 0.01 ? (
               <View style={st.split}>
-                <Text style={st.splitTitle}>{diff >= 0 ? '+' : '−'}{moneyShort(Math.abs(diff))} DH vs {prevName}, dont :</Text>
-                <SplitLine label="à cause des prix" value={stats.priceEffect} />
-                <SplitLine label="parce que tu as acheté plus ou moins" value={diff - stats.priceEffect} />
+                <Text style={st.splitTitle}>Effet estimé des prix hors promo</Text>
+                <SplitLine label="Produits comparables" value={stats.priceEffect} />
               </View>
             ) : null}
           </View>
@@ -120,14 +117,14 @@ export default function Month() {
           </View>
         ) : null}
 
-        <SectionHeader title="Ton inflation" />
+        <SectionHeader title="Évolution de tes prix" />
         {stats.inflation === null ? (
-          <Text style={[t.body, st.sub]}>Il faut avoir acheté un même produit avant ce mois-ci pour comparer. Continue à noter tes courses : ce chiffre apparaîtra tout seul.</Text>
+          <Text style={[t.body, st.sub]}>Pas assez de prix hors promo antérieurs pour comparer ce mois.</Text>
         ) : (
           <>
             <View style={st.infl}>
               <Text style={st.inflNum}>{stats.inflation >= 0 ? '+' : '−'}{pct(stats.inflation)}</Text>
-              <Text style={[t.body, ui.flex]}>Variation moyenne de tes prix par rapport à ton achat précédent, sur {plural(stats.compared, 'produit', 'produits')}.</Text>
+              <Text style={[t.body, ui.flex]}>Variation estimée du panier comparable hors promo, sur {plural(stats.compared, 'produit', 'produits')}.</Text>
             </View>
             {stats.moves.length > 0 ? (
               <Group>
@@ -143,7 +140,7 @@ export default function Month() {
         <View style={st.card}>
           <Bars rows={stats.byStore.map((x) => ({ key: x.store, label: x.store, value: x.total, meta: plural(x.trips, 'course', 'courses') }))} />
           {recap.bestStore ? (
-            <Text style={t.body}><Text style={st.strong}>{recap.bestStore.store}</Text> t'a fait garder environ {money(recap.bestStore.saved)} DH par rapport aux mêmes produits ailleurs.</Text>
+            <Text style={t.body}><Text style={st.strong}>{recap.bestStore.store}</Text>  : écart estimé de {money(recap.bestStore.saved)} DH par rapport aux prix hors promo observés ailleurs ce mois-ci.</Text>
           ) : null}
         </View>
 

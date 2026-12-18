@@ -9,6 +9,7 @@ import { showToast } from '@/components/toast';
 import { Button, Empty, Field, Group, IconButton, Screen, ScreenTitle, s as ui, t } from '@/components/ui';
 import { addListItem, clearListDone, listPlan, listProducts, removeListItem, setListDone, type ListLine, type ListPlan, type ProductRow } from '@/db';
 import { money, moneyShort, plural, productKey } from '@/format';
+import { priceAgeLabel } from '@/pricing';
 import { useSQLiteContext } from '@/sqlite';
 import { bubble, colors, sheet, text, useTheme } from '@/theme';
 import { radius, size, space } from '@/tokens';
@@ -52,7 +53,7 @@ export default function ShoppingList() {
   const stores = plan.stores.slice(0, 3);
   const shown = stores.find((x) => x.store === sel) ?? stores[0];
   const first = stores[0];
-  const full = stores.filter((x) => x.covered === plan.todo);
+  const full = plan.stores.filter((x) => x.covered === plan.todo);
   const dearest = full.length > 1 ? full[full.length - 1] : null;
 
   return (
@@ -79,7 +80,7 @@ export default function ShoppingList() {
             <Pop>
               <View style={st.hero}>
                 <Text style={st.heroOver}>
-                  {(shown === first ? (first.covered === plan.todo ? 'Tout au même endroit' : 'Le magasin qui a le plus de ta liste') : 'Si tu vas chez').toUpperCase()}
+                  {(shown === first ? (first.covered === plan.todo ? 'Prix connus pour toute la liste' : 'Le plus de prix connus') : 'Si tu vas chez').toUpperCase()}
                 </Text>
                 <Text style={st.heroStore} numberOfLines={1}>{shown.store}</Text>
                 <View style={st.heroRow}>
@@ -89,8 +90,8 @@ export default function ShoppingList() {
                 <Text style={st.heroLine}>
                   {shown.covered === plan.todo
                     ? shown === first && dearest && dearest.total - first.total > 0.005
-                      ? `Tu gardes ${money(dearest.total - first.total)} DH par rapport à ${dearest.store}.`
-                      : 'Tu y as déjà acheté tous tes articles.'
+                      ? `Écart estimé : ${money(dearest.total - first.total)} DH vs ${dearest.store}.`
+                      : 'Estimation pour tous tes articles.'
                     : `Prix connus pour ${shown.covered} de tes ${plan.todo} articles.`}
                 </Text>
                 {stores.length > 1 ? (
@@ -106,7 +107,7 @@ export default function ShoppingList() {
                     })}
                   </View>
                 ) : null}
-                <Text style={st.heroSmall}>Avec tes derniers prix, pour 1 pièce ou 1 kg de chaque article.</Text>
+                <Text style={st.heroSmall}>{shown.recent} prix récents · {shown.covered - shown.recent} à actualiser ou anciens. Estimation hors promo, 1 unité par article.</Text>
               </View>
             </Pop>
           ) : null}
@@ -117,9 +118,9 @@ export default function ShoppingList() {
             <Group>
               {plan.lines.map((l, i) => {
                 const here = shown ? l.prices[shown.store] : undefined;
-                const p = here ?? l.best?.price;
-                const at = here !== undefined && shown ? shown.store : l.best?.store;
-                const cheapest = !!l.best && at === l.best.store;
+                const p = shown ? here : l.best?.price;
+                const at = shown ? (here !== undefined ? shown.store : undefined) : l.best?.store;
+                const cheapest = !!l.best && p === l.best.price && Object.keys(l.prices).length > 1;
                 return (
                   <View key={l.id} style={st.line}>
                     {i > 0 ? <View style={st.hair} /> : null}
@@ -128,7 +129,7 @@ export default function ShoppingList() {
                       <View style={ui.flex}>
                         <Text style={[t.name, !!l.done && st.struck]} numberOfLines={1}>{l.name}</Text>
                         <Text style={[t.meta, !l.done && cheapest && st.best]} numberOfLines={1}>
-                          {l.done ? 'pris' : at ? (cheapest ? `${at} · le moins cher` : at) : 'pas encore de prix'}
+                          {l.done ? 'pris' : at ? `${at} · ${priceAgeLabel(l.dates[at])}${cheapest ? ' · moins cher noté' : ''}` : 'pas de prix hors promo connu ici'}
                         </Text>
                       </View>
                       {p !== undefined ? <Text style={[t.price, !!l.done && st.dim]}>{money(p)}</Text> : null}
