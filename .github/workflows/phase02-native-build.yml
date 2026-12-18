@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   native-build:
-    if: github.head_ref == 'phase-0/secure-scan-backend'
+    if: github.head_ref == 'phase-0/secure-scan-backend' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -38,13 +38,26 @@ jobs:
           done
       - name: Install validated dependencies
         run: npm ci --legacy-peer-deps
-      - name: Prepare compile-only Firebase configuration
-        # This fixture is deliberately invalid for runtime. No real Firebase
-        # configuration or API credentials are needed for the native build.
+      - name: Prepare Firebase configuration
+        id: firebase
+        env:
+          FIREBASE_CONFIG: ${{ secrets.BCH7AL_FIREBASE_CONFIG }}
+        # Without the repository secret, use a deliberately invalid compile-only fixture.
         run: |
           node <<'NODE'
           const fs = require('node:fs');
           const packageName = require('./app.json').expo.android.package;
+          if (process.env.FIREBASE_CONFIG) {
+            const config = JSON.parse(process.env.FIREBASE_CONFIG);
+            if (config.project_info?.project_id !== 'bch7al-security' ||
+                !config.client?.some(c => c.client_info?.android_client_info?.package_name === packageName)) {
+              throw new Error('Firebase project or package mismatch');
+            }
+            fs.writeFileSync('google-services.json', JSON.stringify(config));
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'runtime=true\n');
+            process.exit(0);
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'runtime=false\n');
           const fixture = {
             project_info: {
               project_number: '000000000000',
@@ -78,5 +91,21 @@ jobs:
           name: phase02-native-build-log
           path: android-build.log
           if-no-files-found: ignore
+          retention-days: 3
+      - name: Verify runtime APK and record signing certificate
+        if: steps.firebase.outputs.runtime == 'true'
+        shell: bash
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | tee signing-certificate.txt
+      - name: Upload private runtime test artifact
+        if: steps.firebase.outputs.runtime == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase02-runtime-debug
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            signing-certificate.txt
+          if-no-files-found: error
           retention-days: 3
       # Never publish or upload the compile-only APK.
