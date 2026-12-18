@@ -13,6 +13,8 @@ jobs:
     if: github.head_ref == 'phase-0/secure-scan-backend'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      KOTLIN_VERSION: '2.4.20'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,6 +27,15 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Check exact Expo compiler publications
+        shell: bash
+        run: |
+          base=https://repo.maven.apache.org/maven2
+          # Expo SDK 58 uses compiler plugins published for exact Kotlin versions.
+          for coordinate in "io/github/expo/pika/pika-compiler/1.1.0-${KOTLIN_VERSION}/pika-compiler-1.1.0-${KOTLIN_VERSION}" "io/github/expo/expo-modules-v2-compiler-plugin/0.3.0-${KOTLIN_VERSION}/expo-modules-v2-compiler-plugin-0.3.0-${KOTLIN_VERSION}"; do
+            curl --fail --silent --show-error --retry 2 --max-time 30 -o /dev/null "$base/$coordinate.pom"
+            echo "Available: $coordinate"
+          done
       - name: Install validated dependencies
         run: npm ci --legacy-peer-deps
       - name: Prepare compile-only Firebase configuration
@@ -59,7 +70,7 @@ jobs:
         working-directory: android
         shell: bash
         run: |
-          ./gradlew assembleDebug --no-daemon -Pandroid.kotlinVersion=2.4.21 -PreactNativeArchitectures=arm64-v8a --stacktrace 2>&1 | tee ../android-build.log
+          ./gradlew assembleDebug --no-daemon "-Pandroid.kotlinVersion=$KOTLIN_VERSION" -PreactNativeArchitectures=arm64-v8a --stacktrace 2>&1 | tee ../android-build.log
       - name: Preserve build log on failure
         if: failure()
         uses: actions/upload-artifact@v4
