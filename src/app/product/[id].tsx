@@ -9,6 +9,7 @@ import { showToast } from '@/components/toast';
 import { Button, Empty, Field, Group, IconButton, Pill, PriceChip, Row, Screen, SectionHeader, StepChart, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
 import { addListItem, getProduct, listAliases, mergeCandidates, mergeProducts, productHistory, removeAlias, updateProduct, type HistoryRow, type ProductRow } from '@/db';
 import { basePrice, money, perUnit, plural, productConflict, productKey, shortDate, verdict } from '@/format';
+import { priceReference, storePriceObservations } from '@/pricing';
 import { useSQLiteContext } from '@/sqlite';
 import { bubble, colors, price as pc, sheet, text, UNITS, useTheme } from '@/theme';
 import { radius, size, space } from '@/tokens';
@@ -74,15 +75,13 @@ export default function ProductDetail() {
   const high = Math.max(...prices);
   const avg = prices.reduce((a, b) => a + b, 0) / prices.length;
   const last = history[history.length - 1];
-  // The verdict of the last purchase compares it with the 3 regular-price purchases before it.
-  const before = history.slice(0, -1).filter((h) => !h.promo).slice(-3);
-  const usualBefore = before.length ? before.reduce((a, h) => a + h.unit_price, 0) / before.length : null;
-  const v = verdict(last.unit_price, usualBefore);
+  const referenceBefore = priceReference(history, last.date, true);
+  const referenceNow = priceReference(history);
+  const v = verdict(last.unit_price, referenceBefore.usual);
   const base = basePrice(last.unit_price, product.unit, product.name);
   const chart = history.slice(-CHART_POINTS);
-  const latestByStore = new Map<string, HistoryRow>();
-  for (const h of history) latestByStore.set(h.store, h);
-  const stores = [...latestByStore.values()].sort((a, b) => a.unit_price - b.unit_price);
+  const stores = storePriceObservations(history);
+  const eligible = stores.filter(h => h.eligible);
 
   const startEdit = () => { setName(product.name); setUnit(product.unit); setMode('rename'); setMergeName(''); setCandidates([]); setCandidateError(false); setEditing(true); };
   const saveEdit = async () => {
@@ -171,7 +170,7 @@ export default function ProductDetail() {
               <Text style={st.priceUnit}>DH{perUnit(product.unit)}</Text>
             </View>
             <View style={st.chips}>
-              {v ? <VerdictChip v={v} count={before.length} /> : null}
+              {v ? <VerdictChip v={v} /> : null}
               {last.promo ? <PriceChip dir="down" label="Promo" /> : null}
               {base && product.unit !== base.base ? <Text style={t.meta}>soit {money(base.price)} DH/{base.base}</Text> : null}
             </View>
@@ -186,10 +185,10 @@ export default function ProductDetail() {
               <Text style={t.body}>Ajoute un 2ᵉ achat pour voir l'évolution.</Text>
             ) : (
               <View accessible accessibilityRole="image" accessibilityLabel={`De ${money(chart[0].unit_price)} à ${money(last.unit_price)} dirhams sur ${chart.length} achats`}>
-                <StepChart width={chartW} points={chart.map((h) => ({ v: h.unit_price, promo: !!h.promo }))} usual={product.avg_price} />
+                <StepChart width={chartW} points={chart.map((h) => ({ v: h.unit_price, promo: !!h.promo }))} usual={referenceNow.usual} />
                 <View style={st.axis}>
                   <Text style={t.meta}>{shortDate(chart[0].date)}</Text>
-                  <Text style={t.meta}>bande = ton prix habituel · ◦ = promo</Text>
+                  <Text style={t.meta}>{referenceNow.usual !== null ? 'bande = ton prix habituel · ◦ = promo' : '◦ = promo'}</Text>
                   <Text style={t.meta}>{shortDate(last.date)}</Text>
                 </View>
               </View>
@@ -216,18 +215,18 @@ export default function ProductDetail() {
           <Button kind="outline" icon="search" label="Prix en magasin" compact style={ui.flex} onPress={() => router.push(`/ask?id=${product.id}`)} />
         </View>
 
-        <SectionHeader title="Dernier prix par magasin" />
+        <SectionHeader title="Prix notés par magasin" />
         <Group>
           {stores.map((h, i) => (
             <Row
               key={h.store}
               first={i === 0}
-              label={`${h.store}, ${money(h.unit_price)} dirhams`}
+              label={`${h.store}, ${money(h.price)} dirhams`}
               leading={<Tile kind="store" text={h.store} />}
               title={h.store}
-              meta={shortDate(h.date)}
-              price={money(h.unit_price)}
-              chip={i === 0 && stores.length > 1 && stores[1].unit_price > h.unit_price ? <PriceChip dir="down" label="Le moins cher" /> : null}
+              meta={`${shortDate(h.date)}${h.promo ? " · promo" : ""}${!h.eligible ? " · historique" : ""}`}
+              price={money(h.price)}
+              chip={i === 0 && eligible.length > 1 && eligible[1].price > h.price ? <PriceChip dir="down" label="Le moins cher" /> : null}
             />
           ))}
         </Group>

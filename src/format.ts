@@ -220,8 +220,11 @@ export type PackSize = { amount: number; base: 'kg' | 'L' };
  */
 export function packSize(name: string): PackSize | null {
   const t = ' ' + name.toLowerCase().replace(/,/g, '.') + ' ';
-  const m = t.match(/(?:(\d{1,2})\s*[x×*]\s*)?(\d+(?:\.\d+)?)\s*(kg|kilo|g|gr|grs|l|lt|litre|litres|cl|ml)(?=[^a-z]|$)/);
-  if (!m) return null;
+  if (/\d\s*\/\s*\d/.test(t) || [...t.matchAll(/\d\s*[x×*](?=\s*\d)/g)].length > 1) return null;
+  const matches = [...t.matchAll(/(?:(\d{1,3})\s*[x×*]\s*)?(\d+(?:\.\d+)?)\s*(kg|kilo|g|gr|grs|l|lt|litre|litres|cl|ml)(?=[^a-z]|$)/g)];
+  if (matches.length !== 1) return null;
+  const m = matches[0];
+  if (m.index && /[\d.]/.test(t[m.index - 1])) return null;
   const count = m[1] ? Number(m[1]) : 1;
   const v = Number(m[2]);
   if (!(v > 0) || !(count > 0)) return null;

@@ -1,14 +1,15 @@
 // « bch7al … ? » — the in-shop question. Type a product, see your best price and where,
 // then type the price on the shelf and get the verdict: Ghali / Normal / Rkhis.
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
 import { Icon } from '@/components/icon';
 import { FadeIn, Pop } from '@/components/motion';
 import { showToast } from '@/components/toast';
 import { Bars, Button, Empty, Field, Group, IconButton, Row, Screen, StepChart, Tile, s as ui, t } from '@/components/ui';
-import { addListItem, getProduct, listProducts, pricesByStore, productHistory, type HistoryRow, type ProductRow, type StorePrice } from '@/db';
-import { basePrice, money, parseNumber, pct, perUnit, plural, ryal, shortDate, verdict } from '@/format';
+import { addListItem, getProduct, listProducts, productHistory, type HistoryRow, type ProductRow } from '@/db';
+import { basePrice, money, parseNumber, pct, perUnit, plural, ryal, shortDate, todayIso, verdict } from '@/format';
+import { PRICE_FRESH_DAYS, priceReference, storePriceObservations } from '@/pricing';
 import { useSQLiteContext } from '@/sqlite';
 import { bubble, bubbleRight, colors, price as pc, sheet, text, useTheme } from '@/theme';
 import { size, space } from '@/tokens';
@@ -20,15 +21,13 @@ export default function Ask() {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<ProductRow[] | null>(null);
   const [picked, setPicked] = useState<ProductRow | null>(null);
-  const [where, setWhere] = useState<StorePrice[]>([]);
   const [history, setHistory] = useState<HistoryRow[]>([]);
   const [seen, setSeen] = useState('');
   const [chartW, setChartW] = useState(0);
 
   const pick = async (p: ProductRow) => {
-    const [w, h] = await Promise.all([pricesByStore(db, p.id), productHistory(db, p.id)]);
-    setWhere(w);
-    setHistory(h.slice(-10));
+    const h = await productHistory(db, p.id);
+    setHistory(h);
     setQuery('');
     setSeen('');
     setPicked(p);
@@ -47,12 +46,19 @@ export default function Ask() {
     return () => { alive = false; };
   }, [db, query]);
 
-  const usual = picked?.avg_price ?? null;
-  const best = where[0] ?? null;
+  const asOf = todayIso();
+  const where = useMemo(() => storePriceObservations(history, asOf), [history, asOf]);
+  const reference = useMemo(() => priceReference(history, asOf), [history, asOf]);
+  const usual = reference.usual;
+  const best = where.find(w => w.eligible);
+  const comparable = where.filter(w => w.eligible).length;
+  const last = useMemo(() => history.filter(h => h.date <= asOf).slice(-1)[0], [history, asOf]);
+  const display = best ?? (last ? { price: last.unit_price, store: last.store, date: last.date, promo: !!last.promo } : null);
   const seenPrice = parseNumber(seen);
-  const v = seen.trim() && seenPrice >= 0 ? verdict(seenPrice, usual) : null;
-  const others = where.slice(1);
-  const base = picked && best ? basePrice(best.price, picked.unit, picked.name) : null;
+  const v = seen.trim() && Number.isFinite(seenPrice) && seenPrice >= 0 ? verdict(seenPrice, usual) : null;
+  const others = where.filter(w => w.store !== best?.store);
+  const base = picked && display ? basePrice(display.price, picked.unit, picked.name) : null;
+  const chart = history.slice(-10);
 
   return (
     <Screen>
@@ -81,17 +87,18 @@ export default function Ask() {
                 <View style={st.question}><Text style={st.questionText}>bch7al {picked.name} ?</Text></View>
               </Pop>
               <Pop>
-                <View style={st.answer} accessible accessibilityLabel={`${money(best?.price ?? picked.last_price ?? 0)} dirhams chez ${best?.store ?? ''}`}>
-                  <Text style={st.answerOver}>{where.length > 1 ? 'TON MEILLEUR PRIX' : 'TON DERNIER PRIX'}</Text>
+                <View style={st.answer} accessible accessibilityLabel={display ? `${money(display.price)} dirhams chez ${display.store}` : "Pas de prix disponible"}>
+                  <Text style={st.answerOver}>{best ? (comparable > 1 ? 'MOINS CHER NOTÉ HORS PROMO' : 'PRIX RÉCENT HORS PROMO') : 'DERNIER PRIX NOTÉ'}</Text>
                   <View style={st.answerRow}>
-                    <Text style={st.answerPrice} adjustsFontSizeToFit numberOfLines={1}>{money(best?.price ?? picked.last_price ?? 0)}</Text>
+                    <Text style={st.answerPrice} adjustsFontSizeToFit numberOfLines={1}>{display ? money(display.price) : '—'}</Text>
                     <Text style={st.answerUnit}>DH{perUnit(picked.unit)}</Text>
                   </View>
-                  {best ? <Text style={st.answerMeta}>chez <Text style={st.strong}>{best.store}</Text> · le {shortDate(best.date)}</Text> : null}
+                  {display ? <Text style={st.answerMeta}>chez <Text style={st.strong}>{display.store}</Text> · le {shortDate(display.date)}{display.promo ? ' · promo' : ''}</Text> : null}
                   <Text style={st.answerSmall}>
-                    D'habitude {money(usual ?? 0)} DH · {plural(picked.n, 'achat', 'achats')}
+                    {usual !== null ? `Habituel : ${money(usual)} DH` : 'Référence insuffisante'}
+                    {!best ? ' · aucun prix récent hors promo' : ''}
                     {base && picked.unit !== base.base ? ` · ${money(base.price)} DH/${base.base}` : ''}
-                    {picked.unit === 'kg' && best ? ` · ${ryal(best.price)}` : ''}
+                    {picked.unit === 'kg' && display ? ` · ${ryal(display.price)}` : ''}
                   </Text>
                 </View>
               </Pop>
@@ -111,7 +118,7 @@ export default function Ask() {
                       <View style={st.verdictHead}>
                         <Icon name={v.kind === 'high' ? 'up' : v.kind === 'good' ? 'down' : 'same'} weight="bold" color={v.kind === 'high' ? pc.upFg : v.kind === 'good' ? pc.downFg : pc.sameFg} />
                         <Text style={[st.verdictWord, { color: v.kind === 'high' ? pc.upFg : v.kind === 'good' ? pc.downFg : colors.ink }]}>
-                          {v.kind === 'good' ? 'Rkhis, chri !' : v.kind === 'high' ? 'Ghali' : 'Normal'}
+                          {v.kind === 'good' ? 'Rkhis' : v.kind === 'high' ? 'Ghali' : 'Normal'}
                         </Text>
                       </View>
                       <Text style={[st.verdictText, { color: v.kind === 'high' ? pc.upFg : v.kind === 'good' ? pc.downFg : pc.sameFg }]}>
@@ -119,12 +126,12 @@ export default function Ask() {
                           ? `À peu près ce que tu paies d'habitude (${money(usual ?? 0)} DH).`
                           : `${v.change < 0 ? '−' : '+'}${pct(v.change)} : ${v.change < 0 ? 'moins' : 'plus'} cher que d'habitude (${money(usual ?? 0)} DH).`}
                         {best && seenPrice > best.price + 0.005 ? ` Tu l'as eu à ${money(best.price)} chez ${best.store}.` : ''}
-                        {` · ${plural(picked.n, 'achat', 'achats')}`}
+                        {` · ${reference.count} jours d’achat`}
                       </Text>
                     </View>
                   </Pop>
                 ) : (
-                  <Text style={t.body}>Écris le prix affiché : je te dis si c'est rkhis ou ghali.</Text>
+                  <Text style={t.body}>{usual === null ? `Il faut des achats hors promo sur 2 jours distincts dans les ${PRICE_FRESH_DAYS} derniers jours.` : 'Écris le prix affiché pour le comparer.'}</Text>
                 )}
               </View>
 
@@ -132,16 +139,16 @@ export default function Ask() {
                 <FadeIn index={1}>
                   <View style={st.card}>
                     <Text style={st.cardTitle}>Ailleurs</Text>
-                    <Bars rows={others.map((w) => ({ key: w.store, label: w.store, value: w.price, meta: `le ${shortDate(w.date)}` }))} />
+                    <Bars rows={others.map((w) => ({ key: w.store, label: w.store, value: w.price, meta: `le ${shortDate(w.date)}${w.promo ? ' · promo' : ''}${!w.eligible ? ' · historique' : ''}` }))} />
                   </View>
                 </FadeIn>
               ) : null}
 
-              {history.length > 1 ? (
+              {chart.length > 1 ? (
                 <FadeIn index={2}>
                   <View style={st.card} onLayout={(e) => setChartW(Math.round(e.nativeEvent.layout.width) - space.lg * 2)}>
-                    <Text style={st.cardTitle}>Depuis le {shortDate(history[0].date)}</Text>
-                    <StepChart width={chartW} height={110} points={history.map((h) => ({ v: h.unit_price, promo: !!h.promo }))} usual={usual} />
+                    <Text style={st.cardTitle}>Depuis le {shortDate(chart[0].date)}</Text>
+                    <StepChart width={chartW} height={110} points={chart.map((h) => ({ v: h.unit_price, promo: !!h.promo }))} usual={usual} />
                   </View>
                 </FadeIn>
               ) : null}

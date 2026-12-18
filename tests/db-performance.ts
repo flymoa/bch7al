@@ -41,13 +41,16 @@ async function main() {
     const sparks=await time('sparks_ms',()=>D.recentPrices(db));
     assert.equal(Object.values(sparks).reduce((sum,arr)=>sum+arr.length,0),Math.min(n,size*8));
     assert.equal((await time('month_ms',()=>D.monthSummary(db,'2026-11'))).total,n*10);
+    const stats = await time('month_stats_ms',()=>D.monthStats(db,'2026-11'));
+    assert.equal(stats.total,n*10);
+    assert.equal((await time('month_recap_ms',()=>D.monthRecap(db,'2026-11',stats))).total,n*10);
     await D.addListItem(db,'libelle test 1');
-    assert.equal((await time('list_ms',()=>D.listPlan(db))).lines[0].best?.price,10);
+    assert.equal((await time('list_ms',()=>D.listPlan(db, '2026-12-01'))).lines[0].best?.price,10);
     assert.equal((await time('save_ms',()=>D.saveTrip(db,{store:'Test',date:'2026-12-01',items:[{name:'Produit test 1',unit:'pièce',qty:2,unitPrice:11}]})))>0,true);
     // Full backup/restore on a representative 10k-row fixture (larger scenarios benchmark hot paths).
     if(n===10000 || n===50000){
       const beforeMonth=await D.monthSummary(db,'2026-11');
-      const beforeList=await D.listPlan(db);
+      const beforeList=await D.listPlan(db, '2026-12-01');
       const beforeProduct=await D.findProduct(db,'libelle test 1');
       const beforeHistory=await D.productHistory(db,beforeProduct!.id);
       const backup=await time('export_ms',()=>D.exportCsv(db));assert.equal(backup.rows,n+1);
@@ -59,7 +62,7 @@ async function main() {
       assert.equal(restored?.name,'Produit test 1');
       assert.deepEqual(await D.productHistory(db,restored!.id),beforeHistory);
       assert.deepEqual(await D.monthSummary(db,'2026-11'),beforeMonth);
-      const afterList=await D.listPlan(db);
+      const afterList=await D.listPlan(db, '2026-12-01');
       assert.deepEqual(afterList.stores,beforeList.stores);
     }
     console.log(JSON.stringify({syntheticPurchaseRows:n, ...results}));

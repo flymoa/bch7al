@@ -1,7 +1,10 @@
 // All database access lives here. Only type imports from expo-sqlite, so the
 // logic can be exercised in Node with any object exposing the same methods.
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { cleanName, hasArabicLetters, productKey, productConflict, similarity, parseCsv, parseNumber, toCsv, verdict, type Verdict } from './format';
+import { cleanName, hasArabicLetters, productKey, productConflict, similarity, parseCsv, parseNumber, toCsv, verdict, todayIso, addDays, type Verdict } from './format';
+
+import { PRICE_FRESH_DAYS, MIN_REFERENCE_DAYS, REFERENCE_DAYS, storePriceObservations, type StorePrice } from './pricing';
+export type { StorePrice } from './pricing';
 
 export type Db = SQLiteDatabase;
 
@@ -244,7 +247,7 @@ export async function listStores(db: Db): Promise<string[]> {
 const PRODUCT_SELECT = `
   SELECT p.id, p.name, p.unit,
     (SELECT COUNT(*) FROM items i WHERE i.product_id = p.id) AS n,
-    -- "usual price": the average of the last 3 purchases, so old prices don't drag it down
+    -- historical regular-price average; live verdict references use pricing.ts
     (SELECT AVG(x.unit_price) FROM (SELECT i.unit_price FROM items i JOIN trips t ON t.id = i.trip_id
       WHERE i.product_id = p.id AND i.promo = 0 ORDER BY t.date DESC, i.id DESC LIMIT 3) x) AS avg_price,
     (SELECT i.unit_price FROM items i JOIN trips t ON t.id = i.trip_id
@@ -763,10 +766,10 @@ export type MonthStats = {
   byStore: StoreSpend[];
   topProducts: ProductSpend[];
   moves: PriceMove[];
-  /** Spend-weighted average price change vs. the last price paid before this month, in %. null when nothing to compare. */
+  /** Price effect as a percentage of the comparable regular-price basket at its recent prior prices. */
   inflation: number | null;
   compared: number;
-  /** DH this month's basket cost more (or less) only because prices moved: Σ (now − before) × qty. */
+  /** Estimated price effect for comparable regular-price purchases only: actual spend minus prior price × quantity. */
   priceEffect: number;
 };
 
@@ -790,60 +793,48 @@ export async function monthStats(db: Db, month: string): Promise<MonthStats> {
      WHERE t.date >= ?1 || '-01' AND t.date < ?1 || '-32' GROUP BY p.id ORDER BY total DESC LIMIT 5`,
     [month],
   );
-  // For each product bought this month: latest price this month vs. latest price before the month started.
+  // Compare regular purchases with a recent regular price before the month.
+  // Weight by the quantity actually bought, not the last receipt's price.
   const rows = await db.getAllAsync<{ id: number; name: string; unit: string; now: number; before: number | null; spend: number; qty: number }>(
-    `SELECT p.id, p.name, p.unit,
-       (SELECT i2.unit_price FROM items i2 JOIN trips t2 ON t2.id = i2.trip_id
-         WHERE i2.product_id = p.id AND t2.date >= ?1 || '-01' AND t2.date < ?1 || '-32' ORDER BY t2.date DESC, i2.id DESC LIMIT 1) AS now,
+    `SELECT p.id, p.name, p.unit, SUM(i.qty*i.unit_price)/SUM(i.qty) AS now,
        (SELECT i3.unit_price FROM items i3 JOIN trips t3 ON t3.id = i3.trip_id
-         WHERE i3.product_id = p.id AND t3.date < ?1 || '-01' ORDER BY t3.date DESC, i3.id DESC LIMIT 1) AS before,
+         WHERE i3.product_id = p.id AND i3.promo = 0 AND i3.unit_price > 0
+           AND t3.date >= ?2 AND t3.date < ?1 || '-01' ORDER BY t3.date DESC, i3.id DESC LIMIT 1) AS before,
        SUM(i.qty * i.unit_price) AS spend, SUM(i.qty) AS qty
      FROM items i JOIN trips t ON t.id = i.trip_id JOIN products p ON p.id = i.product_id
-     WHERE t.date >= ?1 || '-01' AND t.date < ?1 || '-32' GROUP BY p.id`,
-    [month],
+     WHERE t.date >= ?1 || '-01' AND t.date < ?1 || '-32'
+       AND i.promo = 0 AND i.unit_price > 0 AND i.qty > 0 GROUP BY p.id`,
+    [month, addDays(month + '-01', -PRICE_FRESH_DAYS)],
   );
-  const moves: PriceMove[] = rows
-    .filter((r) => r.before !== null && r.before > 0)
-    .map((r) => ({ id: r.id, name: r.name, unit: r.unit, before: r.before as number, now: r.now, spend: r.spend, change: ((r.now - (r.before as number)) / (r.before as number)) * 100 }));
-  const weight = moves.reduce((a, m) => a + m.spend, 0);
-  const inflation = moves.length && weight > 0 ? moves.reduce((a, m) => a + m.change * m.spend, 0) / weight : null;
-  const priceEffect = rows
-    .filter((r) => r.before !== null && r.before > 0 && !/timbre/i.test(r.name))
-    .reduce((a, r) => a + (r.now - (r.before as number)) * r.qty, 0);
+  const compared = rows.filter((r) => r.before !== null && r.before > 0 && !STAMP_NAME.test(r.name));
+  const moves: PriceMove[] = compared.map((r) => ({ id: r.id, name: r.name, unit: r.unit,
+    before: r.before as number, now: r.now, spend: r.spend, change: ((r.now - (r.before as number)) / (r.before as number)) * 100 }));
+  const baselineCost = compared.reduce((a, r) => a + (r.before as number) * r.qty, 0);
+  const priceEffect = compared.reduce((a, r) => a + r.spend - (r.before as number) * r.qty, 0);
+  const inflation = baselineCost > 0 ? priceEffect / baselineCost * 100 : null;
   moves.sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
   return { month, total: sum.total, trips: sum.trips, prevTotal: prev.total, byStore, topProducts, moves, inflation, compared: moves.length, priceEffect: Math.round(priceEffect * 100) / 100 };
 }
 
 // ---------- "bch7al ?" : what do I usually pay, and where is it cheapest ----------
 
-export type StorePrice = { store: string; price: number; date: string; n: number; /** the most recent purchase of all */ latest: boolean };
-
-/** Latest price paid in each store for one product, cheapest first. */
-export async function pricesByStore(db: Db, productId: number): Promise<StorePrice[]> {
-  const rows = await db.getAllAsync<{ store: string; price: number; date: string }>(
-    `SELECT s.name AS store, i.unit_price AS price, t.date
-     FROM items i JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id
-     WHERE i.product_id = ? ORDER BY t.date DESC, i.id DESC`,
-    [productId],
-  );
-  const byStore = new Map<string, StorePrice>();
-  for (const r of rows) {
-    const seen = byStore.get(r.store);
-    if (seen) seen.n++;
-    else byStore.set(r.store, { ...r, n: 1, latest: byStore.size === 0 });
-  }
-  return [...byStore.values()].sort((a, b) => a.price - b.price || (a.date < b.date ? 1 : -1));
+/** Recent regular prices first; outdated or promotional observations remain visible as history. */
+export async function pricesByStore(db: Db, productId: number, asOf = todayIso()): Promise<StorePrice[]> {
+  return storePriceObservations(await productHistory(db, productId), asOf);
 }
 
-/**
- * For each line of a trip: is its price mzyan / normal / ghali compared with the last 3
- * purchases of the same product before that day? Lines never bought before get null.
+/** Historical verdicts use the same rule as product detail: 2–3 distinct recent days,
+ * strictly before this trip's day. The database has no reliable same-day purchase time.
  */
 export async function tripVerdicts(db: Db, tripId: number): Promise<Record<number, Verdict | null>> {
   const rows = await db.getAllAsync<{ id: number; unit_price: number; usual: number | null }>(
     `SELECT i.id, i.unit_price,
-       (SELECT AVG(x.unit_price) FROM (SELECT o.unit_price FROM items o JOIN trips ot ON ot.id = o.trip_id
-          WHERE o.product_id = i.product_id AND o.promo = 0 AND ot.date < t.date ORDER BY ot.date DESC, o.id DESC LIMIT 3) x) AS usual
+       (SELECT CASE WHEN COUNT(*) >= ${MIN_REFERENCE_DAYS} THEN AVG(x.price) ELSE NULL END FROM (
+         SELECT SUM(o.qty*o.unit_price)/SUM(o.qty) AS price FROM items o JOIN trips ot ON ot.id = o.trip_id
+         WHERE o.product_id = i.product_id AND o.promo = 0 AND o.unit_price > 0 AND o.qty > 0
+           AND ot.date >= date(t.date, '-${PRICE_FRESH_DAYS} days') AND ot.date < t.date
+         GROUP BY ot.date ORDER BY ot.date DESC LIMIT ${REFERENCE_DAYS}
+       ) x) AS usual
      FROM items i JOIN trips t ON t.id = i.trip_id WHERE i.trip_id = ?`,
     [tripId],
   );
@@ -907,11 +898,10 @@ export async function listCount(db: Db): Promise<number> {
 }
 
 /**
- * The list with, for each article, the latest price paid in each store, and the stores
- * ranked for what is still to buy: the one that has the most of the list first, then the
- * one that is cheapest for the most articles.
+ * The latest recent regular price per store, ranked by coverage first.
+ * Compare total basket prices only for fully covered lists; partial totals are estimates.
  */
-export async function listPlan(db: Db): Promise<ListPlan> {
+export async function listPlan(db: Db, asOf = todayIso()): Promise<ListPlan> {
   const rows = await db.getAllAsync<ListRow & { key: string }>('SELECT id, name, key, done FROM list_items ORDER BY done, id', []);
   const prices = await db.getAllAsync<{ key: string; unit: string; store: string; price: number }>(
     `SELECT key, unit, store, price FROM (
@@ -919,8 +909,9 @@ export async function listPlan(db: Db): Promise<ListPlan> {
        ROW_NUMBER() OVER (PARTITION BY l.id,s.id ORDER BY t.date DESC,i.id DESC) AS rn
      FROM list_items l JOIN products p ON p.id = COALESCE((SELECT id FROM products WHERE key = l.key), (SELECT product_id FROM aliases WHERE key = l.key))
      JOIN items i ON i.product_id = p.id JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id
+     WHERE i.promo = 0 AND i.unit_price > 0 AND t.date >= ? AND t.date <= ?
      ) WHERE rn = 1 ORDER BY date DESC,id DESC`,
-    [],
+    [addDays(asOf, -PRICE_FRESH_DAYS), asOf],
   );
   const latest = new Map<string, { unit: string; prices: Record<string, number> }>();
   for (const r of prices) {
@@ -944,7 +935,7 @@ export async function listPlan(db: Db): Promise<ListPlan> {
       plan.set(store, sp);
     }
   }
-  const stores = [...plan.values()].sort((a, b) => b.covered - a.covered || b.cheapest - a.cheapest || a.total - b.total);
+  const stores = [...plan.values()].sort((a, b) => b.covered - a.covered || (a.covered === todo.length ? a.total - b.total : b.cheapest - a.cheapest) || a.store.localeCompare(b.store));
   return { lines, stores, todo: todo.length, known: todo.filter((l) => l.best).length };
 }
 
@@ -958,7 +949,7 @@ export type MonthRecap = {
   items: number;
   /** Where most of the money went. */
   mainStore: StoreSpend | null;
-  /** The store whose prices this month beat what the same products cost elsewhere. */
+  /** Estimated savings on comparable purchases versus regular prices at other stores in the same month. */
   bestStore: { store: string; saved: number } | null;
   rise: PriceMove | null;
   drop: PriceMove | null;
@@ -970,13 +961,15 @@ export async function monthRecap(db: Db, month: string, computed?: MonthStats): 
   const sum = await monthSummary(db, month);
   const bought = await db.getAllAsync<{ product_id: number; store: string; qty: number; spend: number }>(
     `SELECT i.product_id, s.name AS store, SUM(i.qty) AS qty, SUM(i.qty*i.unit_price) AS spend
-     FROM items i JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id WHERE substr(t.date, 1, 7) = ? GROUP BY i.product_id, s.id`,
+     FROM items i JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id WHERE t.date >= ?1 || '-01' AND t.date < ?1 || '-32' GROUP BY i.product_id, s.id`,
     [month],
   );
   const avgs = await db.getAllAsync<{ product_id: number; store: string; avg: number }>(
-    `SELECT i.product_id, s.name AS store, AVG(i.unit_price) AS avg
-     FROM items i JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id GROUP BY i.product_id, s.id`,
-    [],
+    `SELECT i.product_id, s.name AS store, SUM(i.qty*i.unit_price)/SUM(i.qty) AS avg
+     FROM items i JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id
+     WHERE t.date >= ?1 || '-01' AND t.date < ?1 || '-32' AND i.promo = 0 AND i.qty > 0 AND i.unit_price > 0
+     GROUP BY i.product_id, s.id`,
+    [month],
   );
   const elsewhere = new Map<number, { store: string; avg: number }[]>();
   for (const a of avgs) elsewhere.set(a.product_id, [...(elsewhere.get(a.product_id) ?? []), a]);

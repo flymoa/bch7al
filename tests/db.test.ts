@@ -164,8 +164,8 @@ async function main() {
   assert.deepEqual(ms.byStore.map((x) => x.store), ['BIM', 'Souk']);
   assert.equal(ms.topProducts[0].name, 'Lait');
   assert.equal(ms.compared, 2, 'only products with an earlier price are compared');
-  // lait +10 % on 30.8 MAD, riz -10 % on 9 MAD -> (10*30.8 - 10*9) / 39.8
-  assert.equal(ms.inflation!.toFixed(3), ((10 * 30.8 - 10 * 9) / 39.8).toFixed(3));
+  // Comparable basket: 39.80 actual versus 38.00 at prior prices.
+  assert.equal(ms.inflation!.toFixed(3), ((39.8 - 38) / 38 * 100).toFixed(3));
   assert.equal(ms.moves[0].name, 'Lait');
   const empty = await D.monthStats(sdb, '2025-01');
   assert.equal(empty.inflation, null);
@@ -182,7 +182,7 @@ async function main() {
     { name: 'Lait', unit: 'L', qty: 2, unitPrice: 7.2 }, { name: 'Sucre', unit: 'kg', qty: 1, unitPrice: 11 }] });
   const milk = (await D.listProducts(sdb, "lait"))[0];
   assert.equal(milk.avg_price!.toFixed(2), ((7 + 7.7 + 7.2) / 3).toFixed(2));
-  const where = await D.pricesByStore(sdb, milk.id);
+  const where = await D.pricesByStore(sdb, milk.id, '2026-11-10');
   assert.deepEqual(where.map((w) => [w.store, w.price, w.n, w.latest]), [['Marjane', 7.2, 1, true], ['BIM', 7.7, 2, false]]);
   assert.deepEqual(verdict(6.5, 7), { kind: 'good', change: ((6.5 - 7) / 7) * 100 });
   assert.equal(verdict(7.1, 7)!.kind, 'normal');
@@ -196,20 +196,20 @@ async function main() {
   await D.addListItem(sdb, 'Tomates');
   await D.addListItem(sdb, 'Savon noir');
   assert.equal(await D.listCount(sdb), 4);
-  let plan = await D.listPlan(sdb);
+  let plan = await D.listPlan(sdb, '2026-11-10');
   assert.deepEqual(plan.lines.map((l) => [l.name, l.best?.store ?? null, l.best?.price ?? null]), [
     ['Lait', 'Marjane', 7.2], ['Sucre', 'BIM', 10], ['Tomates', 'Souk', 6], ['Savon noir', null, null]]);
   assert.equal(plan.known, 3);
   // BIM and Marjane both have lait + sucre: Marjane 18.2, BIM 17.7 -> BIM first
   assert.deepEqual(plan.stores.map((x) => [x.store, x.covered, Math.round(x.total * 100) / 100]), [['BIM', 2, 17.7], ['Marjane', 2, 18.2], ['Souk', 1, 6]]);
   await D.setListDone(sdb, plan.lines[1].id, true);
-  plan = await D.listPlan(sdb);
+  plan = await D.listPlan(sdb, '2026-11-10');
   assert.equal(plan.todo, 3);
   assert.equal(plan.lines[plan.lines.length - 1].name, 'Sucre', 'ticked articles go last');
   assert.deepEqual(plan.stores.map((x) => x.store).sort(), ['BIM', 'Marjane', 'Souk']);
   assert.equal(plan.stores.find((x) => x.store === 'BIM')!.covered, 1, 'only what is left to buy is compared');
   await D.clearListDone(sdb);
-  assert.equal((await D.listPlan(sdb)).lines.length, 3);
+  assert.equal((await D.listPlan(sdb, '2026-11-10')).lines.length, 3);
   await D.removeListItem(sdb, plan.lines[0].id);
   assert.equal(await D.listCount(sdb), 2);
 

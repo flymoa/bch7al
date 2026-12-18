@@ -6,8 +6,8 @@ Personal Android app to record every grocery trip and build your own price histo
 Four tabs and one big **+** (Scanner le ticket / Saisie rapide):
 - **Accueil**: the « bch7al … ? » question, the month on a night block (total, vs last month, budget), last trips, what moved this month
 - **Produits**: every product, search first; last price, price per kg / L from the pack size, sparkline, last move; filters Récents · Fréquents · En hausse · A–Z
-- **Liste**: what to buy, and the store that is cheapest for the whole list
-- **Mois**: « Ton mois » — total, how much of the change is prices vs quantities, what rose / fell, your own inflation, spend by store and by week
+- **Liste**: what to buy, and recent regular-price estimates, with full-basket comparisons only where all articles have known prices
+- **Mois**: « Ton mois » — total, estimated price effect on comparable regular purchases, what rose / fell, your basket price variation, spend by store and by week
 - **bch7al ?** (from the search): your best price and where, then type the shelf price → Ghali / Normal / Rkhis
 - **Produit**: step chart with your usual-price band, price per store, every purchase, other names read on tickets (aliases), rename / merge
 - **Nouvelle course**: store, date, items (pièce / kg / L / paquet), promo flag; after a scan only « N articles lus · Ticket X DH », dashed notes when something needs a look, « Réessayer » when Gemini fails, « Même produit que … ? » for receipt spellings
@@ -47,3 +47,10 @@ New CSV backups explicitly mark empty shopping lists and budgets; older unmarked
 
 ### Large database follow-up
 CSV restore batches 100 purchase rows per statement, caches product/store lookups within the existing transaction, and reports progress. The product tab pages 60 products at a time, with global sorting and count, and loads sparklines for the page. Merge suggestions are local, filtered for known incompatibilities, and select a product by ID; the explicit confirmation and recovery checkpoint remain mandatory. Monthly calculations reuse the already computed stats and aggregate comparison rows in SQL. Android speed must be measured on the same phone and fixture.
+
+### Price intelligence V2
+- Recommendations are observations from the phone's own purchase history, not live shelf prices or stock. Only positive non-promotional prices observed in the last 90 calendar days (including the boundary) qualify. Older and promotional prices stay in the product history.
+- Shelf and historical verdicts use up to three recent distinct purchase days, with quantity-weighted regular prices per day and at least two days required. For past receipts, only strictly earlier dates count; same-day ordering is not reliable. The existing verdict band is unchanged.
+- Store comparisons are for the same saved product/format only. The list estimates one purchase unit per article; complete baskets are ranked by total, partial lists by coverage. Ambiguous package sizes are not normalized.
+- Monthly regular-price movement uses quantity-weighted prices actually paid in the month versus the latest regular observation within 90 days before the month. Price effect is actual comparable regular spend minus the same quantities at prior prices. The residual from total spend is not attributed to quantities. Estimated store savings use other stores' regular prices within that same month, not future months; neither statistic changes any receipt totals.
+- These are deliberately conservative heuristics, not market data. No migration, network calls, Gemini consumption or new dependency.
