@@ -1,51 +1,21 @@
-name: Bch7al one-time disabled Worker deployment
+name: Bch7al private pilot live smoke check
 on:
   push:
     branches: ['phase-0/secure-scan-backend']
     paths: ['.github/workflows/phase06-deploy-disabled.yml']
 permissions:
   contents: read
-concurrency:
-  group: bch7al-worker-deploy
-  cancel-in-progress: false
 jobs:
-  deploy-disabled:
-    if: github.repository == 'flymoa/bch7al'
+  verify-private-pilot:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 2
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ef047f10a8ab49f05d82c26e9e1160f8eee36e84
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install validated dependency lock
-        run: npm ci --legacy-peer-deps
-      - name: Verify exact revision and safe defaults
-        run: |
-          test "$(git rev-parse HEAD)" = ef047f10a8ab49f05d82c26e9e1160f8eee36e84
-          node -e 'const c=JSON.parse(require("node:fs").readFileSync("backend/wrangler.jsonc","utf8")); if(c.name!=="bch7al-api"||c.vars.SCAN_ENABLED!=="false"||c.vars.PILOT_ENABLED!=="false"||c.vars.GLOBAL_DAILY_LIMIT!=="0")process.exit(1)'
-      - name: Deploy the disabled Worker
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.BCH7AL_WORKER_DEPLOY_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: 18b2cc16a10be3a7c7f3ef0ae6016bc3
-        run: |
-          test -n "$CLOUDFLARE_API_TOKEN"
-          ./node_modules/.bin/wrangler deploy --config backend/wrangler.jsonc
-      - name: Check deployed health and fail-closed scan
+      - name: Verify health and reject unauthenticated requests without a provider call
         run: |
           url=https://bch7al-api.roomleft-usb-scanner.workers.dev
-          for attempt in 1 2 3 4 5; do
-            if curl --fail --silent --show-error "$url/health" -o /tmp/health.json && node -e 'const h=require("/tmp/health.json");if(h.status!=="ok"||h.scanning!==false)process.exit(1)'; then
-              code=$(curl --silent --show-error -o /tmp/scan.json -w '%{http_code}' -X POST "$url/scan")
-              if [ "$code" = 503 ] && node -e 'if(require("/tmp/scan.json").error!=="scanner_disabled")process.exit(1)'; then
-                echo "Live Worker is healthy; scanning remains disabled."
-                exit 0
-              fi
-            fi
-            sleep 5
-          done
-          exit 1
+          curl --fail --silent --show-error "$url/health" -o /tmp/health.json
+          node -e 'const h=require("/tmp/health.json");if(h.status!=="ok"||h.scanning!==true)process.exit(1)'
+          status=$(curl --silent --show-error -o /tmp/scan.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$url/scan")
+          test "$status" = 401
+          node -e 'if(require("/tmp/scan.json").error!=="unauthorized")process.exit(1)'
+          echo "Private pilot is live; unauthenticated scan rejected before provider access."
