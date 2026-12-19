@@ -1,0 +1,129 @@
+name: Phase 0.2 Android native build
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: phase02-android-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  native-build:
+    if: github.head_ref == 'phase-0/secure-scan-backend' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KOTLIN_VERSION: '2.4.20'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Check exact Expo compiler publications
+        shell: bash
+        run: |
+          base=https://repo.maven.apache.org/maven2
+          # Expo SDK 58 uses compiler plugins published for exact Kotlin versions.
+          for coordinate in "io/github/expo/pika/pika-compiler/1.1.0-${KOTLIN_VERSION}/pika-compiler-1.1.0-${KOTLIN_VERSION}" "io/github/expo/expo-modules-v2-compiler-plugin/0.3.0-${KOTLIN_VERSION}/expo-modules-v2-compiler-plugin-0.3.0-${KOTLIN_VERSION}"; do
+            curl --fail --silent --show-error --retry 2 --max-time 30 -o /dev/null "$base/$coordinate.pom"
+            echo "Available: $coordinate"
+          done
+      - name: Install validated dependencies
+        run: npm ci --legacy-peer-deps
+      - name: Prepare Firebase configuration
+        id: firebase
+        env:
+          FIREBASE_CONFIG: ${{ secrets.BCH7AL_FIREBASE_CONFIG }}
+        # Without the repository secret, use a deliberately invalid compile-only fixture.
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const packageName = require('./app.json').expo.android.package;
+          if (process.env.FIREBASE_CONFIG) {
+            const config = JSON.parse(process.env.FIREBASE_CONFIG);
+            if (config.project_info?.project_id !== 'bch7al-security' ||
+                !config.client?.some(c => c.client_info?.android_client_info?.package_name === packageName)) {
+              throw new Error('Firebase project or package mismatch');
+            }
+            fs.writeFileSync('google-services.json', JSON.stringify(config));
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'runtime=true\n');
+            process.exit(0);
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'runtime=false\n');
+          const fixture = {
+            project_info: {
+              project_number: '000000000000',
+              project_id: 'ci-compile-only-invalid',
+              storage_bucket: 'ci-compile-only-invalid.invalid'
+            },
+            client: [{
+              client_info: {
+                mobilesdk_app_id: '1:000000000000:android:0000000000000000000000',
+                android_client_info: { package_name: packageName }
+              },
+              oauth_client: [],
+              api_key: [{ current_key: 'INVALID_COMPILE_ONLY_NOT_A_REAL_KEY' }],
+              services: { appinvite_service: { other_platform_oauth_client: [] } }
+            }],
+            configuration_version: '1'
+          };
+          fs.writeFileSync('google-services.json', JSON.stringify(fixture));
+          NODE
+      - name: Generate Android project
+        run: npx expo prebuild --platform android --no-install
+      - name: Build standalone test APK (arm64)
+        working-directory: android
+        shell: bash
+        env:
+          EXPO_PUBLIC_BCH7AL_SCAN_URL: https://bch7al-api.roomleft-usb-scanner.workers.dev/scan
+          EXPO_PUBLIC_BCH7AL_RUNTIME_DIAGNOSTICS: ${{ steps.firebase.outputs.runtime }}
+        run: |
+          set -euo pipefail
+          ./gradlew assembleRelease --no-daemon "-Pandroid.kotlinVersion=$KOTLIN_VERSION" -PreactNativeArchitectures=arm64-v8a --stacktrace 2>&1 | tee ../android-build.log
+      - name: Verify embedded JS bundle
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile('android/app/build/outputs/apk/release/app-release.apk') as apk:
+              bundle = apk.getinfo('assets/index.android.bundle')
+              assert bundle.file_size > 0, 'Missing or empty JS bundle'
+              assert b'https://bch7al-api.roomleft-usb-scanner.workers.dev/scan' in apk.read(bundle), 'Missing pinned pilot endpoint'
+              print('Embedded JavaScript bundle verified:', bundle.file_size, 'bytes')
+          PY
+      - name: Preserve build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase02-native-build-log
+          path: android-build.log
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Verify runtime APK and record signing certificate
+        if: steps.firebase.outputs.runtime == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | tee signing-certificate.txt
+          grep -Ei 'certificate SHA-256 digest: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c$' signing-certificate.txt
+          cp "$apk" bch7al-phase06-pilot-test.apk
+      - name: Upload private runtime test artifact
+        if: steps.firebase.outputs.runtime == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase06-runtime-pilot
+          path: |
+            bch7al-phase06-pilot-test.apk
+            signing-certificate.txt
+          if-no-files-found: error
+          retention-days: 3
+      # Never publish or upload the compile-only APK.

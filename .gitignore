@@ -39,3 +39,7 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Local Firebase Android configuration; never commit credentials or tokens.
+/google-services.json
+/GoogleService-Info.plist

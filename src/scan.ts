@@ -2,23 +2,24 @@
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import type { ReceiptResult } from './receipt';
-import { geminiRead } from './gemini';
+import { secureScan, secureScanConfigured } from './security/secure-scan';
+import { newScanRequestId, ScanTransportError } from './security/scan-transport';
 
 export const scanAvailable = true;
 
 export type ScanResult = ReceiptResult & { engine: 'gemini'; warning?: string; model?: string; /** retained even when Gemini fails, to retry without taking another picture */ photo?: Photo };
 
-export type Photo = { uri: string; base64?: string | null; mimeType?: string | null };
+export type Photo = { uri: string; base64?: string | null; mimeType?: string | null; scanRequestId?: string };
 
 /** A photo taken by the app's own camera screen, waiting to be read by the trip screen. */
 let pending: Photo | null = null;
 export function setPendingPhoto(p: Photo) { pending = p; }
 export function takePendingPhoto(): Photo | null { const p = pending; pending = null; return p; }
 
-export async function scanReceipt(source: 'camera' | 'gallery' | 'photo', geminiKey?: string | null, geminiModel?: string | null): Promise<ScanResult | null> {
+export async function scanReceipt(source: 'camera' | 'gallery' | 'photo', geminiModel?: string | null): Promise<ScanResult | null> {
   if (source === 'photo') {
     const photo = takePendingPhoto();
-    return photo ? readPhoto(photo, geminiKey, geminiModel) : null;
+    return photo ? readPhoto(photo, geminiModel) : null;
   }
   if (source === 'camera') {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -27,37 +28,40 @@ export async function scanReceipt(source: 'camera' | 'gallery' | 'photo', gemini
   const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.85, allowsEditing: true };
   const picked = source === 'camera' ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
   if (picked.canceled || !picked.assets?.length) return null;
-  return readPhoto(picked.assets[0], geminiKey, geminiModel);
+  return readPhoto(picked.assets[0], geminiModel);
 }
 
 /** Return a real failure, not fake OCR results; keep the image for Retry. */
-export async function readPhoto(asset: Photo, geminiKey?: string | null, geminiModel?: string | null): Promise<ScanResult> {
-  const failed = (warning: string): ScanResult => ({
+export async function readPhoto(asset: Photo, geminiModel?: string | null): Promise<ScanResult> {
+  const requestId = asset.scanRequestId ?? newScanRequestId();
+  const failed = (warning: string, ambiguous = false): ScanResult => ({
     store: null, date: null, items: [], total: null, expected: null, rows: [], stamp: null,
-    engine: 'gemini', photo: asset, warning,
+    engine: 'gemini', photo: { ...asset, scanRequestId: ambiguous ? requestId : undefined }, warning,
   });
-  if (!geminiKey?.trim()) return failed('Configure ta clé Gemini dans les réglages pour scanner un ticket.');
+  if (!secureScanConfigured) return failed('Le service de lecture sécurisé est indisponible. La saisie manuelle reste disponible.');
   try {
     const small = await shrink(asset.uri);
-    const res = await geminiRead(small, 'image/jpeg', geminiKey, geminiModel);
+    const res = await secureScan(small, requestId, geminiModel);
     const unnamed = res.items.filter(item => item.unnamed).length;
-    return { ...res, engine: 'gemini', photo: asset,
+    return { ...res, engine: 'gemini', photo: { ...asset, scanRequestId: undefined },
       ...(unnamed > 0 ? { warning: 'Certains noms sont illisibles. Vérifie-les ou réessaie.' } : {}) };
   } catch (e) {
-    const msg = String((e as Error).message ?? e);
-    const status = (e as { status?: number }).status;
-    const warning = status === 429
-      ? 'Quota Gemini atteint. Réessaie plus tard ou saisis le ticket à la main.'
-      : status === 503 || status === 502 || status === 504 || /high demand|overload|temporarily unavailable/i.test(msg)
-      ? 'Le service de lecture est temporairement indisponible. Réessaie dans quelques instants.'
-      : status === 401 || status === 403
-      ? 'Accès Gemini refusé. Vérifie la clé et les quotas dans Google AI Studio.'
-      : /abort/i.test(msg) || (e as Error).name === 'AbortError'
-      ? 'Gemini a mis trop de temps à répondre. Réessaie.'
-      : /network|fetch|timeout/i.test(msg)
-      ? 'Connexion impossible. Vérifie internet et réessaie.'
-      : `Lecture Gemini impossible : ${msg}`;
-    return failed(warning);
+    if (!(e instanceof ScanTransportError)) return failed('Photo illisible. Réessaie avec une photo nette.');
+    const warnings: Record<string, string> = {
+      user_daily_limit: 'Limite de 5 scans par jour atteinte. La saisie manuelle reste disponible.',
+      user_monthly_limit: 'Limite de 20 scans par mois atteinte. La saisie manuelle reste disponible.',
+      service_quota: 'Quota du service atteint. Réessaie plus tard ou saisis le ticket à la main.',
+      scan_busy: 'Une lecture est déjà en cours. Réessaie dans quelques instants.',
+      duplicate_scan: 'Ce scan a déjà été envoyé. Son résultat est indisponible. Réessaie pour lancer une nouvelle lecture.',
+      unauthorized: 'Connexion sécurisée refusée. Réessaie dans quelques instants.',
+      security_unavailable: 'Connexion sécurisée indisponible. Vérifie internet et réessaie.',
+      network: 'Connexion interrompue. Réessaie pour vérifier la demande précédente.',
+      invalid_response: 'Réponse incomplète. Réessaie pour vérifier la demande précédente.',
+      payload_too_large: 'La photo est trop volumineuse. Reprends le ticket ou saisis-le à la main.',
+      upload_timeout: 'Envoi de la photo trop lent. Réessaie.',
+      unreadable: 'Gemini n’a pas pu lire le ticket. Réessaie avec une photo nette.',
+    };
+    return failed(warnings[e.code] ?? 'Le service de lecture est temporairement indisponible. Réessaie dans quelques instants.', e.ambiguous);
   }
 }
 
@@ -70,3 +74,4 @@ async function shrink(uri: string): Promise<string> {
   if (!out.base64) throw new Error('Photo illisible');
   return out.base64;
 }
+

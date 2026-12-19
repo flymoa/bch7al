@@ -14,6 +14,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
+      "googleServicesFile": "./google-services.json",
       "package": "com.bch7al.app"
     },
     "scheme": "bch7al",
@@ -50,7 +51,11 @@
           "cameraPermission": "bch7al? utilise l'appareil photo pour lire tes tickets de caisse.",
           "photosPermission": "bch7al? ouvre tes photos pour lire un ticket de caisse."
         }
-      ]
+      ],
+      "@react-native-firebase/app",
+      "@react-native-firebase/auth",
+      "@react-native-firebase/app-check",
+      "expo-status-bar"
     ],
     "web": {
       "output": "single",

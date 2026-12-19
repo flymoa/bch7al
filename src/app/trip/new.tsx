@@ -364,9 +364,8 @@ export default function TripForm() {
     setLookup(null);
     setScanning(true);
     try {
-      const key = await getPref(db, 'geminiKey');
       const model = await getPref(db, 'geminiModel');
-      const res = source === 'retry' ? (lastPhoto.current ? await readPhoto(lastPhoto.current, key, model) : null) : await scanReceipt(source, key, model);
+      const res = source === 'retry' ? (lastPhoto.current ? await readPhoto(lastPhoto.current, model) : null) : await scanReceipt(source, model);
       if (!res) return;
       if (res.photo) lastPhoto.current = res.photo;
       if (res.model && res.model !== model) await setPref(db, 'geminiModel', res.model);
@@ -737,3 +736,4 @@ const st = sheet(() => ({
   totalRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
   total: { ...text('headlineSm'), fontFamily: text('display').fontFamily, color: colors.ink, fontVariant: ['tabular-nums'] },
 }));
+

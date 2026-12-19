@@ -1,0 +1,45 @@
+{
+  "name": "bch7al-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-18",
+  "keep_vars": true,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SCAN_QUOTA",
+        "class_name": "ScanQuota"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "ScanQuota"
+      ]
+    }
+  ],
+  "vars": {
+    "SCAN_ENABLED": "false",
+    "GLOBAL_DAILY_LIMIT": "0",
+    "GLOBAL_MONTHLY_LIMIT": "0",
+    "FIREBASE_PROJECT_NUMBER": "",
+    "FIREBASE_ANDROID_APP_ID": "",
+    "GLOBAL_CONCURRENT_LIMIT": "0",
+    "GLOBAL_ADMISSIONS_PER_MINUTE": "0",
+    "PROVIDER_LIMITS_JSON": "{}",
+    "GEMINI_INPUT_TOKEN_UPPER_BOUND": "0",
+    "PILOT_ENABLED": "false",
+    "PILOT_UID": ""
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": false
+    },
+    "traces": {
+      "enabled": false
+    }
+  }
+}
