@@ -112,20 +112,7 @@ jobs:
           set -euo pipefail
           apk=android/app/build/outputs/apk/release/app-release.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | tee signing-certificate.txt
-          grep -Ei 'certificate SHA-256 digest: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c
-          cp "$apk" bch7al-phase02-standalone-test.apk
-      - name: Upload private runtime test artifact
-        if: steps.firebase.outputs.runtime == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: phase02-runtime-standalone
-          path: |
-            bch7al-phase02-standalone-test.apk
-            signing-certificate.txt
-          if-no-files-found: error
-          retention-days: 3
-      # Never publish or upload the compile-only APK.
- signing-certificate.txt
+          grep -Ei 'certificate SHA-256 digest: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c$' signing-certificate.txt
           cp "$apk" bch7al-phase02-standalone-test.apk
       - name: Upload private runtime test artifact
         if: steps.firebase.outputs.runtime == 'true'
