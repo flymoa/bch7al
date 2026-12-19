@@ -3,6 +3,10 @@ import { Text } from 'react-native';
 import { Button, t } from '@/components/ui';
 import type { Diagnostic } from '@/security/firebase-core';
 
+// Explicitly enabled only in the Phase 0.2 internal standalone test build.
+// This is a public build switch, not a secret or an authorization control.
+export const firebaseDiagnosticEnabled = __DEV__ || process.env.EXPO_PUBLIC_BCH7AL_RUNTIME_DIAGNOSTICS === 'true';
+
 const labels = {
   ok: 'OK — jeton obtenu',
   unsupported: 'Plateforme non prise en charge',
@@ -17,7 +21,7 @@ export function FirebaseSecurityDiagnostic() {
   const [status, setStatus] = useState<Diagnostic | null>(null);
 
   const run = async (force: boolean) => {
-    if (!__DEV__ || busy) return;
+    if (!firebaseDiagnosticEnabled || busy) return;
     setBusy(true);
     setStatus(null);
     try {
@@ -30,7 +34,7 @@ export function FirebaseSecurityDiagnostic() {
     }
   };
 
-  if (!__DEV__) return null;
+  if (!firebaseDiagnosticEnabled) return null;
   return <>
     <Text style={t.meta}>Test local uniquement. Aucun ticket ni jeton affiché.</Text>
     <Button label={busy ? 'Vérification…' : 'Tester Firebase'} onPress={() => run(false)} disabled={busy} />

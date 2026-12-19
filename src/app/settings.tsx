@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Alert } from '@/alert';
 import { Mark } from '@/components/brand';
-import { FirebaseSecurityDiagnostic } from '@/components/firebase-security-diagnostic';
+import { FirebaseSecurityDiagnostic, firebaseDiagnosticEnabled } from '@/components/firebase-security-diagnostic';
 import { Icon, type IconName } from '@/components/icon';
 import { Button, Field, Pill, Screen, TopBar, t } from '@/components/ui';
 import { counts, exportCsv, getPref, importCsv, schemaInfo, setPref as savePref } from '@/db';
@@ -267,7 +267,7 @@ export default function Settings() {
           <Text style={t.meta}>Automatique suit le réglage de ton téléphone.</Text>
         </Section>
 
-        {__DEV__ ? (
+        {firebaseDiagnosticEnabled ? (
           <Section icon="scan" title="Diagnostic Firebase (développement)">
             <FirebaseSecurityDiagnostic />
           </Section>

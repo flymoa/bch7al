@@ -8,7 +8,7 @@ is added to any source or backend. Do not merge or deploy as a secure scanner.
 
 The security service is lazy: no Firebase dependency for app launch, manual
 entry, SQLite or shopping. The future caller must request both tokens using
-getFirebaseSecurityTokens(). For now only the development Settings diagnostic
+getFirebaseSecurityTokens(). For now only the internal test Settings diagnostic
 requests them. Auth uses the persisted native session or silent anonymous sign-in.
 Concurrent requests share outstanding work; SDKs handle token caching and
 refresh, and callers can explicitly force refresh. Failed operations can be
@@ -29,7 +29,25 @@ so a clean checkout can still build the legacy app without configured Firebase.
 Such a build is NOT a security-enabled test build. The local config is ignored
 by Git. Do not add a fake config or debug token. iOS/web return unsupported.
 
-## Local verification on Windows (before building)
+## Preferred verification — GitHub standalone test APK
+
+The initial `assembleDebug` artifact needs Metro and is not standalone. A
+blank launch screen can result when the JS development server is unavailable.
+PR #21 now runs `assembleRelease` with the Expo template's debug signing key
+for internal testing only, which embeds the JS bundle and assets. The workflow
+checks the APK contains a non-empty bundle and matches the previously verified
+signing certificate before uploading `phase02-runtime-standalone` (only if
+`BCH7AL_FIREBASE_CONFIG` is configured). The APK is not production-signed.
+
+The test-only `EXPO_PUBLIC_BCH7AL_RUNTIME_DIAGNOSTICS=true` build flag enables
+the Settings diagnostic in this standalone artifact. Normal production builds
+must leave it unset or false. This flag is public and is not a security control.
+The provider is still real Play Integrity. No Metro, Gradle, or local install
+is needed to run the standalone APK. Back up data, download the new artifact
+from GitHub Actions, extract it, and install `bch7al-phase02-standalone-test.apk`
+as an update without uninstalling. Stop if Android rejects the update.
+
+## Optional local development build (Windows)
 
 1. Back up your existing receipt database using Settings > Mes données >
    Sauvegarder mes courses. Keep the existing working APK, signing key and
@@ -68,8 +86,8 @@ by Git. Do not add a fake config or debug token. iOS/web return unsupported.
 
 6. From project root run `npx expo start` to serve the debug app bundle;
    choose the development build, not Expo Go. Connect a physical Android
-   device that meets Play Integrity requirements. A debug build is necessary
-   for the diagnostic, but it uses real Play Integrity, not the debug provider.
+   device that meets Play Integrity requirements. This local debug build also shows the diagnostic and uses real Play
+   Integrity, not the debug provider.
 
 ## Device test checklist
 
@@ -88,7 +106,7 @@ by Git. Do not add a fake config or debug token. iOS/web return unsupported.
 - Repeat camera/gallery/retry/manual scan regression with the existing
   validated scanner, in the same way as before. This phase intentionally
   leaves the existing client-side Gemini integration and settings unchanged.
-- Release build must contain no visible diagnostic section.
+- Normal production release build (without the test flag) must contain no visible diagnostic section.
 
 ## Sideload production gate
 
