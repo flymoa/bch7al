@@ -1,12 +1,15 @@
 // Framework-independent orchestration. Tokens live only in the request result;
 // never persist them, include them in diagnostics, or log SDK exceptions.
+import { classifyAppCheckError, type AppCheckDetail } from './app-check-runtime';
+
 export type SecurityFailure = 'unsupported' | 'unavailable' | 'auth' | 'app-check' | 'timeout';
 export type Failure = { ok: false; reason: SecurityFailure };
-type TokenResult = { ok: true; token: string } | Failure;
+type TokenResult = { ok: true; token: string } | (Failure & { detail?: AppCheckDetail });
 export type SecurityTokens = { ok: true; idToken: string; appCheckToken: string } | Failure;
 export type Diagnostic = {
   auth: 'ok' | SecurityFailure;
   appCheck: 'ok' | SecurityFailure;
+  appCheckDetail?: AppCheckDetail;
 };
 
 export interface SecurityAdapter<User, Check> {
@@ -53,9 +56,9 @@ export function createSecurityService<User, Check>(load: () => Promise<SecurityA
 
   function ensureCheck(a: SecurityAdapter<User, Check>) {
     if (!checkFlight) {
-      checkFlight = Promise.resolve().then(() => a.initializeCheck()).catch(() => {
+      checkFlight = Promise.resolve().then(() => a.initializeCheck()).catch(error => {
         checkFlight = undefined;
-        throw new Error('app-check');
+        throw error;
       });
     }
     return checkFlight;
@@ -64,15 +67,28 @@ export function createSecurityService<User, Check>(load: () => Promise<SecurityA
   async function run(kind: 'auth' | 'app-check', force: boolean): Promise<TokenResult> {
     let a: SecurityAdapter<User, Check>;
     try { a = await adapter(); } catch { return { ok: false, reason: 'unavailable' }; }
+    if (kind === 'auth') {
+      try {
+        const token = await a.idToken(await ensureUser(a), force);
+        return typeof token === 'string' && token.trim()
+          ? { ok: true, token }
+          : { ok: false, reason: 'auth' };
+      } catch {
+        return { ok: false, reason: 'auth' };
+      }
+    }
+    let check: Check;
+    try { check = await ensureCheck(a); }
+    catch (error) { return { ok: false, reason: 'app-check', detail: classifyAppCheckError(error, 'setup') }; }
     try {
-      const token = kind === 'auth'
-        ? await a.idToken(await ensureUser(a), force)
-        : await a.checkToken(await ensureCheck(a), force);
+      const token = await a.checkToken(check, force);
       return typeof token === 'string' && token.trim()
         ? { ok: true, token }
-        : { ok: false, reason: kind };
-    } catch {
-      return { ok: false, reason: kind };
+        : { ok: false, reason: 'app-check', detail: 'empty-token' };
+    } catch (error) {
+      const detail = classifyAppCheckError(error, 'token');
+      if (detail === 'provider-not-ready') checkFlight = undefined;
+      return { ok: false, reason: 'app-check', detail };
     }
   }
 
@@ -115,13 +131,14 @@ export function createSecurityService<User, Check>(load: () => Promise<SecurityA
   return {
     async getTokens(forceRefresh = false, timeoutMs = 20000): Promise<SecurityTokens> {
       const { auth, check } = await both(forceRefresh, timeoutMs);
-      if (!auth.ok) return auth;
-      if (!check.ok) return check;
+      if (!auth.ok) return { ok: false, reason: auth.reason };
+      if (!check.ok) return { ok: false, reason: check.reason };
       return { ok: true, idToken: auth.token, appCheckToken: check.token };
     },
     async diagnose(forceRefresh = false, timeoutMs = 20000): Promise<Diagnostic> {
       const { auth, check } = await both(forceRefresh, timeoutMs);
-      return { auth: auth.ok ? 'ok' : auth.reason, appCheck: check.ok ? 'ok' : check.reason };
+      return { auth: auth.ok ? 'ok' : auth.reason, appCheck: check.ok ? 'ok' : check.reason,
+        ...(!check.ok && check.detail ? { appCheckDetail: check.detail } : {}) };
     },
   };
 }

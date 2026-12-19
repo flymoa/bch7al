@@ -15,12 +15,16 @@ refresh, and callers can explicitly force refresh. Failed operations can be
 retried. A 20-second caller deadline does not cancel a native request or start
 a duplicate. If a native call never settles, restart the test app.
 
-The Android provider is always Play Integrity, including debug builds. Modular
-initializeAppCheck configures the native provider asynchronously in RNFirebase
-27; early token calls can fail. Retry the diagnostic once after initialization
-has had time to settle. No fallback provider. The diagnostic reports stages,
-not tokens, SDK error strings, UID, or certificate. Token acquisition is not
-server verification. No request is sent to the Worker by this service.
+The Android provider is always Play Integrity, including debug builds. The
+pinned RNFirebase 27.2.0 modular initializeAppCheck wrapper returns synchronously
+and swallows asynchronous setup errors. The adapter instead awaits the
+registered Android TurboModule's configureProvider promise, then enables token
+refresh. Its narrow native contract is pinned to 27.2.0 and must be reviewed
+on SDK updates. Initialization failures can retry; provider-not-ready resets
+the initialization flight. No fallback provider. The internal diagnostic shows
+fixed error categories (setup, attestation, API rejection, network, quota), never
+raw SDK errors, tokens, UID, or certificate. Token acquisition is not server
+verification. No request is sent to the Worker by this service.
 
 The validated dependency manifest, lockfile and app.json from the owner are used;
 the test script also runs the new pure/service tests. app.config.js omits
@@ -93,8 +97,9 @@ as an update without uninstalling. Stop if Android rejects the update.
 
 - Online: open the app and prove existing local shopping works. In Réglages
   scroll to Diagnostic Firebase (développement), tap Tester Firebase. Expect
-  both Auth and App Check to report OK. If App Check fails immediately, retry
-  once; if still failing, stop and investigate Firebase configuration.
+  both Auth and App Check to report OK. If App Check fails, use the displayed
+  fixed detail to determine whether it is a native setup, attestation, API,
+  quota or network failure; do not disable attestation.
 - Tap Forcer le renouvellement: both stages should again show OK.
 - Restart the app, re-test, and verify in the Firebase Authentication console
   that the SAME anonymous user is reused rather than creating another.
@@ -114,7 +119,9 @@ Firebase's official Play Integrity setup requires correct SHA-256 for the
 actual signing certificate and a linked Cloud project in Google Play Console.
 For exclusively outside-Play distribution the documented settings are
 PLAY_RECOGNIZED not required, LICENSED not required, Device integrity minimum.
-Registration alone does not prove that your APK can obtain a valid token.
+Check the Firebase App Check API (firebaseappcheck.googleapis.com) is enabled
+and in the restricted Firebase key's API allowlist. The project must match the
+app registration and certificate. Registration alone does not prove that your APK can obtain a valid token.
 If the genuine provider cannot attest the sideloaded APK, stop before migrating
 scanning; do not switch to debug or lower device integrity to bypass rejection.
 

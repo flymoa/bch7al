@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { initializePlayIntegrity, classifyAppCheckError, type PlayIntegrityBridge } from '../src/security/app-check-runtime.ts';
 import { createSecurityService, type SecurityAdapter } from '../src/security/firebase-core.ts';
 
 function fixture(existing = false) {
@@ -19,6 +20,32 @@ function fixture(existing = false) {
 }
 
 async function main() {
+  const events: string[] = [];
+  let complete!: () => void;
+  const bridge: PlayIntegrityBridge = {
+    configureProvider: async (name, provider, token) => {
+      assert.equal(name, '[DEFAULT]');
+      assert.equal(provider, 'playIntegrity');
+      assert.equal(token, null);
+      events.push('configure');
+      await new Promise<void>(resolve => { complete = resolve; });
+    },
+    setTokenAutoRefreshEnabled: (_name, enabled) => { assert.equal(enabled, true); events.push('refresh'); },
+    getToken: async (_name, force) => { assert.equal(force, true); events.push('token'); return { token: 'fake-check' }; },
+  };
+  const check = initializePlayIntegrity(bridge, '[DEFAULT]').then(instance => instance.getToken(true));
+  assert.deepEqual(events, ['configure']);
+  complete();
+  assert.equal(await check, 'fake-check');
+  assert.deepEqual(events, ['configure', 'refresh', 'token']);
+  await assert.rejects(initializePlayIntegrity({ ...bridge, configureProvider: async () => { throw new Error('setup failed'); } }, '[DEFAULT]'));
+  assert.equal(classifyAppCheckError(new Error('403 App attestation failed. PRIVATE'), 'token'), 'attestation-rejected');
+  assert.equal(classifyAppCheckError({ code: 'API_KEY_SERVICE_BLOCKED', message: 'PRIVATE' }, 'token'), 'api-key-blocked');
+  assert.equal(classifyAppCheckError({ code: 'SERVICE_DISABLED' }, 'token'), 'api-disabled');
+  assert.equal(classifyAppCheckError(new Error('429 Too many attempts'), 'token'), 'rate-limited');
+  assert.equal(classifyAppCheckError({ code: 'provider-not-ready' }, 'token'), 'provider-not-ready');
+  assert.equal(classifyAppCheckError(new Error('PRIVATE'), 'setup'), 'provider-setup');
+  assert.equal(classifyAppCheckError(new Error('PRIVATE'), 'token'), 'token-exchange');
   const f = fixture();
   assert.equal(f.counts().loads, 0, 'lazy startup');
   const results = await Promise.all([f.service.getTokens(), f.service.getTokens(), f.service.diagnose()]);
@@ -47,9 +74,16 @@ async function main() {
   const checkFail = fixture();
   const init = checkFail.adapter.initializeCheck;
   checkFail.adapter.initializeCheck = async () => { throw new Error('private'); };
-  assert.deepEqual(await checkFail.service.diagnose(), { auth: 'ok', appCheck: 'app-check' });
+  assert.deepEqual(await checkFail.service.diagnose(), { auth: 'ok', appCheck: 'app-check', appCheckDetail: 'provider-setup' });
   checkFail.adapter.initializeCheck = init;
   assert.equal((await checkFail.service.getTokens()).ok, true);
+  checkFail.adapter.checkToken = async () => { throw new Error('403 App attestation failed. PRIVATE'); };
+  assert.deepEqual(await checkFail.service.diagnose(), { auth: 'ok', appCheck: 'app-check', appCheckDetail: 'attestation-rejected' });
+  checkFail.adapter.checkToken = async () => { throw { code: 'provider-not-ready' }; };
+  assert.equal((await checkFail.service.diagnose()).appCheckDetail, 'provider-not-ready');
+  checkFail.adapter.checkToken = async () => 'fake-check';
+  assert.equal((await checkFail.service.getTokens()).ok, true);
+  assert.equal(checkFail.counts().initializes, 2);
   checkFail.adapter.checkToken = async () => '';
   assert.deepEqual(await checkFail.service.getTokens(), { ok: false, reason: 'app-check' });
 

@@ -1,5 +1,6 @@
 // Android only for Phase 0.2. Importing this module does not touch Firebase.
-import { Platform } from 'react-native';
+import { Platform, TurboModuleRegistry, type TurboModule } from 'react-native';
+import { initializePlayIntegrity, type PlayIntegrityBridge } from './app-check-runtime';
 import { createSecurityService, type Diagnostic, type SecurityTokens } from './firebase-core';
 
 const service = createSecurityService(async () => {
@@ -7,7 +8,6 @@ const service = createSecurityService(async () => {
   // must not prevent the local app from opening.
   const { getApp } = await import('@react-native-firebase/app');
   const auth = await import('@react-native-firebase/auth');
-  const check = await import('@react-native-firebase/app-check');
   const app = getApp();
   if (app.options.projectId !== 'bch7al-security') throw new Error('unavailable');
   const instance = auth.getAuth(app);
@@ -41,13 +41,14 @@ const service = createSecurityService(async () => {
     signIn: async () => (await auth.signInAnonymously(instance)).user,
     idToken: (user: NonNullable<typeof instance.currentUser>, force: boolean) => auth.getIdToken(user, force),
     initializeCheck: async () => {
-      // Real Play Integrity in ALL builds; never fall back to debug.
-      const provider = new check.ReactNativeFirebaseAppCheckProvider();
-      provider.configure({ android: { provider: 'playIntegrity' } });
-      return check.initializeAppCheck(app, { provider, isTokenAutoRefreshEnabled: true });
+      // RNFirebase 27.2.0's modular wrapper starts native setup in the background.
+      // Use its exact registered Android TurboModule so setup completion and
+      // rejection are observable. No debug provider or fallback, ever.
+      const native = TurboModuleRegistry.getEnforcing<TurboModule & PlayIntegrityBridge>('NativeRNFBTurboAppCheck');
+      return initializePlayIntegrity(native, app.name);
     },
-    checkToken: async (appCheck: ReturnType<typeof check.initializeAppCheck>, force: boolean) =>
-      (await check.getToken(appCheck, force)).token,
+    checkToken: (appCheck: Awaited<ReturnType<typeof initializePlayIntegrity>>, force: boolean) =>
+      appCheck.getToken(force),
   };
 });
 
