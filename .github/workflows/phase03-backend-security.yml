@@ -1,0 +1,35 @@
+name: Phase 0.3 backend security
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: phase03-backend-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  backend-security:
+    if: github.head_ref == 'phase-0/secure-scan-backend' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Verify Firebase JWT and authorization gate
+        run: node --experimental-strip-types backend/tests/firebase-auth.test.ts
+      - name: Install locked dependencies
+        run: npm ci --legacy-peer-deps
+      - name: Generate Worker types and typecheck
+        working-directory: backend
+        run: |
+          ../node_modules/.bin/wrangler types worker-configuration.d.ts
+          ../node_modules/.bin/tsc --noEmit -p tsconfig.json
+      - name: Check disabled scan route in local Worker
+        working-directory: backend
+        run: bash tests/disabled-scan.sh

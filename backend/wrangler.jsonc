@@ -22,6 +22,8 @@
   "vars": {
     "SCAN_ENABLED": "false",
     "GLOBAL_DAILY_LIMIT": "0",
-    "GLOBAL_MONTHLY_LIMIT": "0"
+    "GLOBAL_MONTHLY_LIMIT": "0",
+    "FIREBASE_PROJECT_NUMBER": "",
+    "FIREBASE_ANDROID_APP_ID": ""
   }
 }

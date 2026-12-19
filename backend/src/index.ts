@@ -1,6 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 
 interface Env {
+  FIREBASE_PROJECT_NUMBER: string;
+  FIREBASE_ANDROID_APP_ID: string;
   SCAN_QUOTA: DurableObjectNamespace<ScanQuota>;
   SCAN_ENABLED: string;
   GLOBAL_DAILY_LIMIT: string;
@@ -11,7 +13,7 @@ function increment(old: Counter | undefined, day: string, month: string): Counte
   return { day, month, daily: (old?.day === day ? old.daily : 0) + 1,
     monthly: (old?.month === month ? old.monthly : 0) + 1 };
 }
-// Internal RPC only. No public route calls this until authentication is implemented.
+// Internal RPC only. No public route calls this until scan admission and provider budgets are implemented.
 export class ScanQuota extends DurableObject<Env> {
   async reserve(uid: string) {
     const daily = Number(this.env.GLOBAL_DAILY_LIMIT);
@@ -41,3 +43,4 @@ export default {
     return Response.json({ error: "not_found" }, { status: 404 });
   }
 };
+
