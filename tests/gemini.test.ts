@@ -1,6 +1,6 @@
 // Usage: npx tsx tests/gemini.test.ts — Gemini reply -> articles
 import assert from 'node:assert/strict';
-import { GEMINI_MODELS, geminiRead, geminiText, geminiToReceipt } from '../src/gemini';
+import { GEMINI_MODELS, geminiRead, geminiText, geminiToReceipt } from '../backend/src/gemini';
 import { hasArabicLetters } from '../src/format';
 import { productSearchUrl, receiptProductCode, searchableBarcode } from '../src/product-search';
 
@@ -340,3 +340,4 @@ async function testGeminiFallback() {
   } finally { globalThis.fetch = originalFetch; }
 }
 testGeminiFallback().then(() => console.log('gemini: ok')).catch(e => { console.error(e); process.exitCode = 1; });
+

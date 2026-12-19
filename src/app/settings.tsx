@@ -5,14 +5,14 @@ import { File, Paths } from 'expo-file-system';
 import { useFocusEffect } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { Alert } from '@/alert';
 import { Mark } from '@/components/brand';
 import { FirebaseSecurityDiagnostic, firebaseDiagnosticEnabled } from '@/components/firebase-security-diagnostic';
 import { Icon, type IconName } from '@/components/icon';
 import { Button, Field, Pill, Screen, TopBar, t } from '@/components/ui';
 import { counts, exportCsv, getPref, importCsv, schemaInfo, setPref as savePref } from '@/db';
-import { geminiCheck } from '@/gemini';
+import { secureScanConfigured } from '@/security/secure-scan';
 import { mergeCheckpointFile } from '@/merge-backup';
 import { longDate, money, parseNumber, plural, todayIso } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
@@ -39,47 +39,14 @@ export default function Settings() {
   const [restoreProgress, setRestoreProgress] = useState<string | null>(null);
   const [budget, setBudget] = useState('');
   const [budgetSaved, setBudgetSaved] = useState('');
-  const [visionKey, setVisionKey] = useState('');
-  const [visionSaved, setVisionSaved] = useState(false);
-  const [visionMsg, setVisionMsg] = useState('');
   const [model, setModel] = useState<string | null>(null);
-  const [helpOpen, setHelpOpen] = useState(false);
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [hasMergeBackup, setHasMergeBackup] = useState(false);
   const [schema, setSchema] = useState<{ version: number; ok: boolean } | null>(null);
 
   useEffect(() => {
-    getPref(db, 'geminiKey').then((k) => {
-      setVisionKey(k ?? '');
-      setVisionSaved(!!k);
-    });
     getPref(db, 'geminiModel').then(setModel);
   }, [db]);
-
-  const saveVision = async () => {
-    const k = visionKey.trim();
-    if (!k) {
-      await savePref(db, 'geminiKey', '');
-      setVisionSaved(false);
-      setVisionMsg('Clé retirée : le scan est désactivé. La saisie manuelle reste disponible.');
-      return;
-    }
-    setBusy(true);
-    setVisionMsg('Vérification de la clé…');
-    try {
-      const used = await geminiCheck(k);
-      await savePref(db, 'geminiKey', k);
-      await savePref(db, 'geminiModel', used);
-      setModel(used);
-      setVisionSaved(true);
-      setVisionMsg('Clé valide. Gemini lira tes tickets.');
-    } catch (e) {
-      setVisionSaved(false);
-      setVisionMsg(`La clé ne marche pas : ${String((e as Error).message ?? e)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
 
   useEffect(() => {
     getPref(db, 'budget').then((v) => {
@@ -221,41 +188,9 @@ export default function Settings() {
         </Section>
 
         <Section icon="scan" title="Lecture des tickets (Gemini)">
-          <Text style={t.body}>Lis tes tickets en arabe et en français avec Gemini. Connexion et clé API nécessaires ; selon les quotas de ton projet.</Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Comment obtenir une clé Gemini"
-            accessibilityState={{ expanded: helpOpen }}
-            onPress={() => setHelpOpen((o) => !o)}
-            style={st.helpRow}
-          >
-            <Text style={st.helpLabel}>Comment obtenir une clé ?</Text>
-            <Icon name={helpOpen ? 'up' : 'down'} color={colors.primary} />
-          </Pressable>
-          {helpOpen ? (
-            <View style={st.help}>
-              <Text style={t.meta}>1. Ouvre aistudio.google.com → « Get API key » → « Create API key ». Colle la clé ci-dessous.</Text>
-              <Text style={t.meta}>2. Si un modèle est indisponible ou limité, l’app essaie un autre modèle Gemini autorisé. Sans clé, connexion ou quota disponible, réessaie ou saisis le ticket à la main.</Text>
-              <Text style={t.meta}>3. Avec la formule gratuite, Google peut utiliser les photos envoyées pour améliorer ses services.</Text>
-            </View>
-          ) : null}
-          <Field
-            accessibilityLabel="Clé Gemini"
-            value={visionKey}
-            onChangeText={(v) => { setVisionKey(v); setVisionMsg(''); }}
-            placeholder="Colle ta clé ici (AIza…)"
-            autoCapitalize="none"
-            autoCorrect={false}
-            secureTextEntry={visionSaved && !visionMsg}
-            onCard
-          />
-          <Button
-            label={visionKey.trim() || !visionSaved ? 'Vérifier et enregistrer' : 'Retirer la clé'}
-            kind={visionSaved && !visionMsg ? 'outline' : 'primary'}
-            onPress={saveVision}
-            disabled={busy || (!visionKey.trim() && !visionSaved)}
-          />
-          {visionMsg ? <Text style={st.status}>{visionMsg}</Text> : visionSaved ? <Text style={st.status}>Gemini activé{model ? ` · ${model}` : ''}</Text> : null}
+          <Text style={t.body}>Lis tes tickets en arabe et en français. Une connexion internet est nécessaire ; aucune clé API à saisir.</Text>
+          <Text style={t.meta}>5 scans par jour · 20 par mois. Les photos sont envoyées à Google pour la lecture ; avec la formule gratuite, Google peut les utiliser pour améliorer ses services.</Text>
+          <Text style={st.status}>{secureScanConfigured ? 'Lecture sécurisée configurée' : 'Lecture sécurisée indisponible'}{model ? ` · Dernier modèle : ${model}` : ''}</Text>
         </Section>
 
         <Section icon={scheme === 'dark' ? 'moon' : 'sun'} title="Apparence">
@@ -292,11 +227,9 @@ const st = sheet(() => ({
   count: { flex: 1, backgroundColor: colors.surface, borderRadius: radius.md, paddingVertical: space.md, alignItems: 'center' },
   countNum: { ...text('headlineSm'), color: colors.ink },
   status: { ...text('bodySm'), fontFamily: text('label').fontFamily, color: colors.ink },
-  helpRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
-  helpLabel: { ...text('label'), color: colors.primary },
-  help: { gap: space.sm },
   inline: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   mad: { ...text('title'), color: colors.muted },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   about: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm, paddingVertical: space.xxl },
 }));
+

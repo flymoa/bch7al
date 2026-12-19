@@ -1,7 +1,7 @@
 # Phase 0 — secure scanner foundation
 
 Draft only. No Gemini calls are enabled. The existing app is React Native / Expo, not Flutter.
-The current receipt prompt, schema, parser and model fallback live in src/gemini.ts at the repository root; preserve their behavior when migrating. Each upstream attempt (including retries) must have a separate global provider budget reservation.
+The current receipt prompt, schema, parser and model fallback originally lived in src/gemini.ts (now backend/src/gemini.ts as of Phase 0.5); preserve their behavior when migrating. Each upstream attempt (including retries) must have a separate global provider budget reservation.
 
 ## Local setup
 From the repository root, use the checked-in lockfile with npm ci --legacy-peer-deps. From backend, run ../node_modules/.bin/wrangler dev --local.
@@ -42,3 +42,12 @@ Dashboard free tier: 3.8 Flash 5 RPM / 20 RPD; 3.6 Flash 5 RPM / 20 RPD; 3.5 Fla
 - Current `/scan` always returns 503 regardless of config. No application source, prompt, model selection, parser, camera, database, or image preprocessing changed. No new dependencies installed in the project, no upstream request and no deployment. Tests run SQLite with synthetic limits, then actual local Durable Object RPCs with a test-only in-memory Worker entry point. The production Worker still exposes no quota RPC over HTTP.
 - Official provider reset semantics: https://ai.google.dev/gemini-api/docs/rate-limits. Cloudflare SQLite transactions: https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/.
 
+
+
+## Phase 0.5 — secure extraction transport (not deployed)
+- The original Gemini engine is now in `backend/src/gemini.ts`. The prompt, response schema, receipt parser, model preference and format-fallback logic are retained. The app no longer calls Google directly or requests a user API key. The scan settings retain their existing section and disclose limits and receipt processing. No SQLite schema or camera/gallery/preprocessing changes.
+- `src/security/scan-transport.ts` accepts only a build-configured HTTPS bch7al-api workers.dev endpoint via `EXPO_PUBLIC_BCH7AL_SCAN_URL` (empty by default); Firebase tokens travel in headers, not the body. Only the JPEG and request ID plus optional approved model preference are submitted. Request ID reuse protects ambiguous network retries; no stored result replay. A definite duplicate may require explicit new scan. No tokens are logged.
+- The Worker validates authentication before reading a bounded JSON upload (8 MiB wire, 6 MiB base64, 30s upload deadline); JPEG signature is a basic sanity check, not full decoding. The trusted server generates the unchanged provider payload and charges a separate atomic permit before each call. The key exists only in Worker secret `GEMINI_API_KEY`; unknown reservation or settlement results stop further calls. No receipt/image/result stored by application backend.
+- `GEMINI_INPUT_TOKEN_UPPER_BOUND` defaults to zero. The reservation floor is UTF-8 text/schema bytes plus image allowance and overhead; this is an estimate, NOT proof of Google's actual input token usage. Before release confirm actual project/model quotas, conservative accounting against real provider usage, CPU/memory and payload limits on Cloudflare Free, retention/privacy implications of Google's free tier, and production app signing/Play Integrity. Configure provider billing safely; quotas alone cannot promise zero costs.
+- `SCAN_RELEASE_READY` is hardcoded false, `SCAN_ENABLED` false, and all global limits zero/empty. No production activation or deployment is part of this phase. Never distribute this build as an enabled scanner. Existing APKs retain their old direct transport until the release is validated; after migration revoke/rotate previously exposed provider keys and plan removal of the obsolete local preference (not read by this version).
+- Automated tests use only mock provider and synthetic identities/images, plus the existing local Durable Object tests. Run `npx tsx tests/secure-scan.test.ts` and `npx tsx tests/gemini.test.ts` at the repository root. A real end-to-end test is required only once a reviewed pilot is live.

@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { createScanHandler, type ScanQuotaRpc, type ScanConfig } from '../backend/src/scan-handler';
+import { GEMINI_MODELS, GeminiError, geminiToReceipt } from '../backend/src/gemini';
+import { createScanTransport, scanEndpoint, ScanTransportError } from '../src/security/scan-transport';
+
+const id = '7a8c1b2d-1234-4abc-8234-000000000001';
+const image = '/9j/AA=='; // synthetic JPEG signature only; no real photo
+const url = 'https://bch7al-api.example.workers.dev/scan';
+const env: ScanConfig = { SCAN_ENABLED: 'true', GEMINI_API_KEY: 'synthetic-secret', GEMINI_INPUT_TOKEN_UPPER_BOUND: '30000' };
+const extraction = JSON.stringify({store:'BIM',date:null,total:10,article_count:1,stamp_duty:null,
+  items:[{n:'LAIT',q:2,k:false,p:5,t:10}]});
+const reply = {status:'completed',steps:[{type:'model_output',content:[{type:'text',text:extraction}]}]};
+let uid = 0;
+function setup(options: { deny?: 'user_daily'|'duplicate'; denyModel?: boolean; failFirst?: boolean; failSettle?: boolean; ambiguous?: boolean; expired?: boolean } = {}) {
+  const events: string[] = [];
+  const user = 'synthetic-' + ++uid;
+  const quota: ScanQuotaRpc = {
+    async beginScan(u, i) {
+      assert.equal(u,user); assert.equal(i,id); events.push('begin');
+      return options.deny ? {allowed:false, reason:options.deny} : {allowed:true,lease:'lease',expiresAt:Date.now()+120000};
+    },
+    async reserveProviderAttempt(u,i,l,n,m,b) {
+      assert.equal(u,user); assert.equal(i,id); assert.equal(l,'lease'); assert.equal(b,30000);
+      events.push('reserve:'+n+':'+m);
+      if(options.ambiguous) throw Error('unknown RPC');
+      if(options.denyModel && m===GEMINI_MODELS[0]) return {allowed:false,reason:'provider_rpm'};
+      return {allowed:true,attemptNumber:n,permitExpiresAt:Date.now()+(options.expired?-1:5000),dailyRemaining:4,monthlyRemaining:19};
+    },
+    async settleProviderAttempt(_u,_i,_l,n) {events.push('settle:'+n); return !options.failSettle;},
+    async finishScan() {events.push('finish'); return true;}
+  };
+  const handler = createScanHandler(async request => request.headers.get('Authorization')==='Bearer synthetic'
+    ? {ok:true,uid:user,appId:'synthetic'} : {ok:false,status:401,error:'unauthorized'},
+    async (body,key,ms) => {
+      assert.equal(key,'synthetic-secret'); assert(ms>0 && ms<=25000);
+      const b=body as {model:string;store:boolean;input:{type:string;data?:string}[]};
+      assert.equal(b.store,false); assert.equal(b.input[1].data,image);
+      events.push('provider:'+b.model);
+      if(options.failFirst && b.model===GEMINI_MODELS[0]) throw new GeminiError('synthetic provider quota',429);
+      return reply;
+    });
+  const request = (data: object = {requestId:id,image}, config=env, auth=true) => handler(new Request(url,{
+    method:'POST',headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer synthetic'}:{})},body:JSON.stringify(data)
+  }),config,()=>quota);
+  return {events,request};
+}
+async function main() {
+  let s=setup();
+  assert.equal((await s.request(undefined,env,false)).status,401);
+  assert.equal((await s.request({requestId:id,image,key:'injection'})).status,400);
+  assert.equal((await s.request({requestId:id,image:'notjpeg'})).status,400);
+  assert.equal((await s.request(undefined,{...env,GEMINI_INPUT_TOKEN_UPPER_BOUND:'0'})).status,503);
+  assert.deepEqual(s.events,[]);
+  s=setup({failFirst:true});
+  let r=await s.request({requestId:id,image,preferred:'unsupported'});
+  assert.equal(r.status,200);
+  const body=await r.json();
+  assert.deepEqual(body.receipt,{...geminiToReceipt(extraction),model:GEMINI_MODELS[1]});
+  assert.deepEqual(s.events,['begin','reserve:1:'+GEMINI_MODELS[0],'provider:'+GEMINI_MODELS[0],'settle:1',
+    'reserve:2:'+GEMINI_MODELS[1],'provider:'+GEMINI_MODELS[1],'settle:2','finish']);
+  s=setup({denyModel:true}); assert.equal((await s.request()).status,200);
+  assert.deepEqual(s.events,['begin','reserve:1:'+GEMINI_MODELS[0],'reserve:1:'+GEMINI_MODELS[1],
+    'provider:'+GEMINI_MODELS[1],'settle:1','finish']);
+  for(const deny of ['user_daily','duplicate'] as const) {
+    s=setup({deny}); r=await s.request(); assert.equal(r.status,deny==='duplicate'?409:429); assert.deepEqual(s.events,['begin']);
+  }
+  for(const opts of [{ambiguous:true},{expired:true},{failSettle:true}]){
+    s=setup(opts); r=await s.request(); assert.equal(r.status,503); assert.deepEqual(await r.json(),{error:'scan_unavailable'});
+    assert.equal(s.events.filter(e=>e.startsWith('provider:')).length,opts.failSettle?1:0);
+    assert.equal(s.events.at(-1),'finish');
+  }
+  s=setup(); assert.equal((await s.request(undefined,{...env,GEMINI_INPUT_TOKEN_UPPER_BOUND:'1'})).status,503);
+  assert.deepEqual(s.events,['begin','finish']);
+  assert.equal(scanEndpoint(url),url);
+  for(const u of ['http://bch7al-api.example.workers.dev/scan','https://evil.example/scan',url+'?key=x','https://bch7al-api.example.workers.dev.evil/scan']) assert.equal(scanEndpoint(u),null);
+  const forces:boolean[]=[]; let sends=0;
+  const tokens=async(force:boolean)=>{forces.push(force);return {ok:true as const,idToken:'synthetic-auth',appCheckToken:'synthetic-check'};};
+  const scan=createScanTransport(url,tokens,async(input,init)=>{
+    assert.equal(input,url); assert.deepEqual(JSON.parse(String(init?.body)),{requestId:id,image,preferred:GEMINI_MODELS[1]});
+    assert.equal(new Headers(init?.headers).get('Authorization'),'Bearer synthetic-auth');
+    assert.equal(new Headers(init?.headers).get('X-Firebase-AppCheck'),'synthetic-check');
+    return ++sends===1?Response.json({error:'unauthorized'},{status:401}):Response.json(body);
+  });
+  assert.deepEqual(await scan(image,id,GEMINI_MODELS[1]),body.receipt); assert.deepEqual(forces,[false,true]);
+  const network=createScanTransport(url,tokens,async()=>{throw Error('synthetic network error');});
+  await assert.rejects(network(image,id),e=>e instanceof ScanTransportError && e.code==='network' && e.ambiguous);
+  const disabled=createScanTransport(undefined,async()=>{throw Error('must not request tokens');});
+  await assert.rejects(disabled(image,id),e=>e instanceof ScanTransportError && e.code==='scanner_disabled');
+  const bad=createScanTransport(url,tokens,async()=>Response.json({receipt:{model:GEMINI_MODELS[0]}}));
+  await assert.rejects(bad(image,id),e=>e instanceof ScanTransportError && e.code==='invalid_response');
+  console.log('Secure scan transport, quota gating and extraction parity passed.');
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

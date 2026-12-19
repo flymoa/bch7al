@@ -1,12 +1,17 @@
 import { DurableObject } from "cloudflare:workers";
+import { handleSecureScan } from "./scan-handler";
 import { QuotaPolicy, quotaUserKey, type QuotaEnv } from "./quota";
 
 interface Env extends QuotaEnv {
+  GEMINI_API_KEY?: string;
+  GEMINI_INPUT_TOKEN_UPPER_BOUND: string;
   FIREBASE_PROJECT_NUMBER: string;
   FIREBASE_ANDROID_APP_ID: string;
   SCAN_QUOTA: DurableObjectNamespace<ScanQuota>;
 }
 // Every future scan must use exactly this single object. Never shard by UID.
+// Explicit release gate: a later reviewed commit is required to activate scanning.
+const SCAN_RELEASE_READY = false;
 const QUOTA_OBJECT_NAME = "global-v1";
 const CLEANUP_INTERVAL = 24 * 60 * 60 * 1000;
 export class ScanQuota extends DurableObject<Env> {
@@ -46,12 +51,16 @@ export class ScanQuota extends DurableObject<Env> {
   }
 }
 export default {
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (request.method === "GET" && path === "/health")
       return Response.json({ status: "ok", scanning: false }, { headers: { "Cache-Control": "no-store" } });
-    // Hard stop even if environment flags change. Phase 0.4 does not enable scans.
-    if (path === "/scan") return Response.json({ error: "scanner_disabled" }, { status: 503 });
+    // Phase 0.5 integrates the handler but keeps the deployment hard-disabled.
+    if (path === "/scan") {
+      if (!SCAN_RELEASE_READY) return Response.json({ error: "scanner_disabled" }, { status: 503, headers: { "Cache-Control": "no-store" } });
+      return handleSecureScan(request, env, () => env.SCAN_QUOTA.getByName(QUOTA_OBJECT_NAME));
+    }
     return Response.json({ error: "not_found" }, { status: 404 });
   }
 };
+

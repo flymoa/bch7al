@@ -2,8 +2,8 @@
 // answers with the list of articles, so Arabic names, tilted photos and grouped receipts
 // are read directly. The conversion code is separate from the network call so it can be
 // tested in Node.
-import { receiptProductCode } from './product-search';
-import { inferStamp, knownStore, isReceiptDepartment, stripReceiptItemCode, UNNAMED, type ReceiptItem, type ReceiptResult } from './receipt';
+import { receiptProductCode } from '../../src/product-search';
+import { inferStamp, knownStore, isReceiptDepartment, stripReceiptItemCode, UNNAMED, type ReceiptItem, type ReceiptResult } from '../../src/receipt';
 
 /** Tried in this order; the first one the key may use is remembered. */
 export const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
@@ -165,13 +165,13 @@ export function geminiToReceipt(text: string): ReceiptResult {
   };
 }
 
-class GeminiError extends Error {
+export class GeminiError extends Error {
   constructor(message: string, public status: number) {
     super(message);
   }
 }
 
-async function call(body: object, apiKey: string, ms: number): Promise<any> {
+export async function callGemini(body: object, apiKey: string, ms: number): Promise<any> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   try {
@@ -179,6 +179,7 @@ async function call(body: object, apiKey: string, ms: number): Promise<any> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey.trim() },
       signal: controller.signal,
+      redirect: 'error',
       body: JSON.stringify(body),
     });
     const json: any = await res.json().catch(() => ({}));
@@ -200,10 +201,19 @@ async function call(body: object, apiKey: string, ms: number): Promise<any> {
 export const SCAN_BUDGET_MS = 65000;
 const ATTEMPT_MS = 25000;
 const COOLDOWN_MS = 60000;
-const cooldown = new Map<string, number>();
-let cooldownKey: string | undefined;
-function supportedModels(preferred?: string | null, apiKey?: string): string[] {
-  if (cooldownKey !== apiKey?.trim()) { cooldown.clear(); cooldownKey = apiKey?.trim(); }
+export function createGeminiState() {
+  return { cooldown: new Map<string, number>(), cooldownKey: undefined as string | undefined,
+    modesByModel: new Map<string, number>() };
+}
+export type GeminiState = ReturnType<typeof createGeminiState>;
+const defaultState = createGeminiState();
+// Admission failure is not a model failure; never try more providers after a fatal gate error.
+export class ScanGateError extends Error {
+  constructor(public code: string, public status: number) { super(code); }
+}
+function supportedModels(preferred?: string | null, apiKey?: string, state = defaultState): string[] {
+  const { cooldown } = state;
+  if (state.cooldownKey !== apiKey?.trim()) { cooldown.clear(); state.cooldownKey = apiKey?.trim(); }
   const models = [...new Set([...(preferred && GEMINI_MODELS.includes(preferred) ? [preferred] : []), ...GEMINI_MODELS])];
   const now = Date.now();
   return [...models.filter(m => (cooldown.get(m) ?? 0) <= now), ...models.filter(m => (cooldown.get(m) ?? 0) > now)];
@@ -222,41 +232,22 @@ function fatalRequest(e: unknown): boolean {
   return e instanceof GeminiError && (e.status === 401 || /api.key.*(?:invalid|not valid|expired|missing)|(?:invalid|expired|missing).*api.key/i.test(e.message));
 }
 function remaining(deadline: number): number { return Math.min(ATTEMPT_MS, deadline - Date.now()); }
-function noteFailure(model: string, e: unknown) {
-  if (isOverloaded(e)) cooldown.set(model, Date.now() + COOLDOWN_MS);
+function noteFailure(model: string, e: unknown, state = defaultState) {
+  if (isOverloaded(e)) state.cooldown.set(model, Date.now() + COOLDOWN_MS);
   // Never log a key, photo, receipt content or provider response body.
   console.warn('[receipt scan]', model, e instanceof GeminiError ? e.status : 'request failed');
 }
 
-/** Checks the configured key without making any image request. */
-export async function geminiCheck(apiKey: string): Promise<string> {
-  const deadline = Date.now() + 35000;
-  let last: unknown = new Error('Gemini indisponible.');
-  for (const model of supportedModels(null, apiKey)) {
-    const ms = remaining(deadline);
-    if (ms <= 0) break;
-    try {
-      await call({ model, input: 'Réponds seulement : ok', store: false }, apiKey, Math.min(ms, 12000));
-      cooldown.delete(model);
-      return model;
-    } catch (e) {
-      last = e;
-      if (fatalRequest(e) || !canSwitch(e)) throw e;
-      noteFailure(model, e);
-    }
-  }
-  throw last;
-}
-
 // Request-format compatibility is remembered separately for each model.
-const modesByModel = new Map<string, number>();
 type ModelReceipt = ReceiptResult & { model: string };
 const namedCount = (res: ReceiptResult) => res.items.filter(i => !i.unnamed).length;
 
 /** Gemini-only extraction. Try another supported model when the API fails or
  * the result contains no readable names. Never combine items from different scans.
  */
-export async function geminiRead(base64: string, mime: string, apiKey: string, preferred?: string | null): Promise<ModelReceipt> {
+export async function geminiRead(base64: string, mime: string, apiKey: string, preferred?: string | null,
+    transport: typeof callGemini = callGemini, state = defaultState): Promise<ModelReceipt> {
+  const { modesByModel, cooldown } = state;
   const input = [{ type: 'text', text: PROMPT }, { type: 'image', data: base64, mime_type: mime }];
   const deadline = Date.now() + SCAN_BUDGET_MS;
   const modes: ((model: string) => object)[] = [
@@ -266,7 +257,7 @@ export async function geminiRead(base64: string, mime: string, apiKey: string, p
   ];
   let last: unknown = new Error('Gemini n’a pas pu lire le ticket.');
   let best: ModelReceipt | undefined;
-  const models = supportedModels(preferred, apiKey);
+  const models = supportedModels(preferred, apiKey, state);
   const failures: unknown[] = [];
   for (let m = 0; m < models.length; m++) {
     const model = models[m];
@@ -277,12 +268,12 @@ export async function geminiRead(base64: string, mime: string, apiKey: string, p
       if (ms <= 0) break;
       let json: any;
       try {
-        json = await call(modes[i](model), apiKey, ms);
+        json = await transport(modes[i](model), apiKey, ms);
         modesByModel.set(model, i);
       } catch (e) {
         last = e;
-        if (fatalRequest(e)) throw e;
-        noteFailure(model, e);
+        if (e instanceof ScanGateError || fatalRequest(e)) throw e;
+        noteFailure(model, e, state);
         // Busy responses must switch models immediately, regardless of HTTP status.
         // Retry formats only for a genuine schema/configuration compatibility error.
         if (!isOverloaded(e) && e instanceof GeminiError && e.status === 400
@@ -298,7 +289,7 @@ export async function geminiRead(base64: string, mime: string, apiKey: string, p
       } catch (e) {
         last = e;
         failures.push(e);
-        noteFailure(model, e);
+        noteFailure(model, e, state);
         break; // malformed or incomplete response: try the next model
       }
       cooldown.delete(model);
@@ -319,3 +310,4 @@ export async function geminiRead(base64: string, mime: string, apiKey: string, p
   if (failures.some(isOverloaded) || Date.now() >= deadline) throw new GeminiError('Le service de lecture est temporairement indisponible. Réessaie dans quelques instants.', 503);
   throw last;
 }
+

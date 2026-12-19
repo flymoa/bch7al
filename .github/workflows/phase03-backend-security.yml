@@ -38,3 +38,12 @@ jobs:
         working-directory: backend
         run: bash tests/disabled-scan.sh
 
+
+      - name: Verify hard-disabled production entry point
+        run: node backend/tests/release-gate.test.mjs
+      - name: Verify secure scan migration and original Gemini regression
+        run: |
+          for test in gemini secure-scan; do
+            ./node_modules/.bin/esbuild "tests/$test.test.ts" --bundle --platform=node --format=esm --outfile="/tmp/$test-test.mjs"
+            node "/tmp/$test-test.mjs"
+          done
