@@ -28,6 +28,18 @@
     "GLOBAL_CONCURRENT_LIMIT": "0",
     "GLOBAL_ADMISSIONS_PER_MINUTE": "0",
     "PROVIDER_LIMITS_JSON": "{}",
-    "GEMINI_INPUT_TOKEN_UPPER_BOUND": "0"
+    "GEMINI_INPUT_TOKEN_UPPER_BOUND": "0",
+    "PILOT_ENABLED": "false",
+    "PILOT_UID": ""
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": false
+    }
   }
 }

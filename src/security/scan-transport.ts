@@ -23,7 +23,7 @@ export function scanEndpoint(configured: string | undefined): string | null {
     const u = new URL(configured);
     // No user-editable endpoint. Only the project's Cloudflare Worker host
     // may receive Firebase credentials. A custom domain needs a reviewed change.
-    if (u.protocol !== 'https:' || !/^bch7al-api\.[a-z0-9-]+\.workers\.dev$/.test(u.hostname) ||
+    if (u.protocol !== 'https:' || u.hostname !== 'bch7al-api.roomleft-usb-scanner.workers.dev' ||
         u.port || u.username || u.password || u.pathname !== '/scan' || u.search || u.hash) return null;
     return u.href;
   } catch { return null; }

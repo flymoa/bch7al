@@ -5,7 +5,7 @@ import { createScanTransport, scanEndpoint, ScanTransportError } from '../src/se
 
 const id = '7a8c1b2d-1234-4abc-8234-000000000001';
 const image = '/9j/AA=='; // synthetic JPEG signature only; no real photo
-const url = 'https://bch7al-api.example.workers.dev/scan';
+const url = 'https://bch7al-api.roomleft-usb-scanner.workers.dev/scan';
 const env: ScanConfig = { SCAN_ENABLED: 'true', GEMINI_API_KEY: 'synthetic-secret', GEMINI_INPUT_TOKEN_UPPER_BOUND: '30000' };
 const extraction = JSON.stringify({store:'BIM',date:null,total:10,article_count:1,stamp_duty:null,
   items:[{n:'LAIT',q:2,k:false,p:5,t:10}]});
@@ -41,12 +41,14 @@ function setup(options: { deny?: 'user_daily'|'duplicate'; denyModel?: boolean; 
     });
   const request = (data: object = {requestId:id,image}, config=env, auth=true) => handler(new Request(url,{
     method:'POST',headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer synthetic'}:{})},body:JSON.stringify(data)
-  }),config,()=>quota);
+  }),{PILOT_UID:user,...config},()=>quota);
   return {events,request};
 }
 async function main() {
   let s=setup();
   assert.equal((await s.request(undefined,env,false)).status,401);
+  assert.equal((await s.request(undefined,{...env,PILOT_UID:'different-user'})).status,403);
+  assert.equal((await s.request(undefined,{...env,PILOT_UID:''})).status,503);
   assert.equal((await s.request({requestId:id,image,key:'injection'})).status,400);
   assert.equal((await s.request({requestId:id,image:'notjpeg'})).status,400);
   assert.equal((await s.request(undefined,{...env,GEMINI_INPUT_TOKEN_UPPER_BOUND:'0'})).status,503);

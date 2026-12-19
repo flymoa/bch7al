@@ -43,7 +43,7 @@ jobs:
         run: node backend/tests/release-gate.test.mjs
       - name: Verify secure scan migration and original Gemini regression
         run: |
-          for test in gemini secure-scan; do
+          for test in gemini secure-scan pilot; do
             ./node_modules/.bin/esbuild "tests/$test.test.ts" --bundle --platform=node --format=esm --outfile="/tmp/$test-test.mjs"
             node "/tmp/$test-test.mjs"
           done

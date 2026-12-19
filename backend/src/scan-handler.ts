@@ -1,5 +1,6 @@
 import { authenticateFirebaseRequest, type FirebaseConfig } from './firebase-auth';
 import { callGemini, createGeminiState, GEMINI_MODELS, GeminiError, geminiRead, ScanGateError, type GeminiState } from './gemini';
+import { pilotUid } from "./pilot";
 import type { AttemptResult, BeginResult } from './quota';
 
 type Verify = typeof authenticateFirebaseRequest;
@@ -11,6 +12,7 @@ export interface ScanQuotaRpc {
 }
 export interface ScanConfig extends FirebaseConfig {
   SCAN_ENABLED: string;
+  PILOT_UID?: string;
   GEMINI_API_KEY?: string;
   GEMINI_INPUT_TOKEN_UPPER_BOUND?: string;
 }
@@ -116,11 +118,12 @@ export function createScanHandler(verify: Verify = authenticateFirebaseRequest, 
     const rawBound = env.GEMINI_INPUT_TOKEN_UPPER_BOUND ?? '';
     const bound = /^\d+$/.test(rawBound) ? Number(rawBound) : 0;
     const key = env.GEMINI_API_KEY?.trim();
-    if (env.SCAN_ENABLED !== 'true' || !key || !Number.isSafeInteger(bound) || bound <= 0) return failure('scanner_disabled', 503);
+    if (env.SCAN_ENABLED !== 'true' || !pilotUid(env.PILOT_UID) || !key || !Number.isSafeInteger(bound) || bound <= 0) return failure('scanner_disabled', 503);
     try {
       // Auth first; unauthorized callers never cause body processing or quota writes.
       const auth = await verify(request, env);
       if (!auth.ok) return failure(auth.error, auth.status);
+      if (auth.uid !== env.PILOT_UID) return failure("unauthorized", 403);
       const input = await payload(request);
       if (request.signal.aborted) return failure('scan_unavailable', 503);
       const quota = getQuota();
@@ -148,7 +151,13 @@ export function createScanHandler(verify: Verify = authenticateFirebaseRequest, 
           if (permit.attemptNumber !== ordinal || Date.now() >= permit.permitExpiresAt ||
               remaining <= 0 || request.signal.aborted) return gate('scan_unavailable', 503);
           // No prompt, model URL or key from the incoming request ever reaches Google.
-          return await provider(body, apiKey, remaining);
+          const result = await provider(body, apiKey, remaining);
+          const used = result?.usage?.total_input_tokens;
+          if (Number.isSafeInteger(used) && used >= 0) {
+            console.info('[pilot usage]', model, 'input_tokens', used, 'reserved', bound);
+            if (used > bound) return gate('scan_unavailable', 503);
+          } else console.info('[pilot usage]', model, 'input_tokens_unavailable');
+          return result;
         } finally {
           let settled = false;
           try { settled = await quota.settleProviderAttempt(auth.uid, input.requestId, begin.lease, ordinal); }
