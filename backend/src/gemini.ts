@@ -179,9 +179,12 @@ export async function callGemini(body: object, apiKey: string, ms: number): Prom
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey.trim() },
       signal: controller.signal,
-      redirect: 'error',
+      redirect: 'manual',
       body: JSON.stringify(body),
     });
+    // Never forward the API key or receipt to a redirect destination.
+    // Match fetch redirect-error behavior without requiring a Workers flag.
+    if (res.status >= 300 && res.status < 400) throw new TypeError('Gemini redirect rejected');
     const json: any = await res.json().catch(() => ({}));
     const err = json?.error ?? json?.errors?.[0];
     // Some gateways return a structured error even with HTTP 200.

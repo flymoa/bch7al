@@ -113,3 +113,11 @@ assert.deepEqual(await fallbackVerify(req(), config), allowed);
 assert.equal(alternateCount, 2);
 assert.deepEqual(await fallbackVerify(req(await token(rogue, auth, { kid: 'auth' })), config), denied);
 console.log('Official alternate public-key endpoints preserve signature validation.');
+
+// Cloudflare's pinned compatibility date predates redirect:error support.
+const redirectVerify = createFirebaseVerifier((async (_url: string, init?: RequestInit) => {
+  assert.equal(init?.redirect, 'manual');
+  return new Response(null, { status: 302, headers: { Location: 'https://example.invalid/' } });
+}) as typeof fetch, () => auth.iat * 1000 + 1000);
+assert.deepEqual(await redirectVerify(req(), config), unavailable);
+console.log('Key redirects rejected without following them.');

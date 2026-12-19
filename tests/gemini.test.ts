@@ -1,6 +1,6 @@
 // Usage: npx tsx tests/gemini.test.ts — Gemini reply -> articles
 import assert from 'node:assert/strict';
-import { GEMINI_MODELS, geminiRead, geminiText, geminiToReceipt } from '../backend/src/gemini';
+import { callGemini, GEMINI_MODELS, geminiRead, geminiText, geminiToReceipt } from '../backend/src/gemini';
 import { hasArabicLetters } from '../src/format';
 import { productSearchUrl, receiptProductCode, searchableBarcode } from '../src/product-search';
 
@@ -337,6 +337,14 @@ async function testGeminiFallback() {
       assert.equal((await geminiRead('test', 'image/jpeg', 'test-key-slow')).model, GEMINI_MODELS[2]);
       assert.deepEqual(seen, GEMINI_MODELS);
     } finally { Date.now = realNow; }
+    let redirectCalls = 0;
+    globalThis.fetch = async (_url, init) => {
+      redirectCalls++;
+      assert.equal(init?.redirect, 'manual');
+      return new Response(null, { status: 302, headers: { Location: 'https://example.invalid/' } });
+    };
+    await assert.rejects(callGemini({}, 'test-only', 1000), TypeError);
+    assert.equal(redirectCalls, 1, 'Gemini never follows redirects');
   } finally { globalThis.fetch = originalFetch; }
 }
 testGeminiFallback().then(() => console.log('gemini: ok')).catch(e => { console.error(e); process.exitCode = 1; });

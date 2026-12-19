@@ -90,7 +90,9 @@ class KeySet {
       const timer = setTimeout(() => controller.abort(), 5000);
       try {
         const response = await fetcher(urls[attempt], {
-          redirect: 'error', signal: controller.signal, headers: { Accept: 'application/json' }
+          // Manual mode works on our pinned Workers compatibility date.
+          // Non-2xx responses are rejected below; never follow redirects.
+          redirect: 'manual', signal: controller.signal, headers: { Accept: 'application/json' }
         });
         status = response.status;
         if (!response.ok) throw new KeyUnavailable();
