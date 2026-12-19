@@ -21,7 +21,8 @@ function object(value: unknown): ObjectValue {
 }
 function bytes(value: string): Uint8Array<ArrayBuffer> {
   if (!/^[A-Za-z0-9_-]+$/.test(value) || value.length % 4 === 1) return invalid();
-  const raw = atob(value.replace(/-/g, '+').replace(/_/g, '/'));
+  const b64 = value.replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(b64 + '='.repeat((4 - b64.length % 4) % 4));
   return Uint8Array.from(raw, c => c.charCodeAt(0));
 }
 function decodePart(value: string): ObjectValue {
@@ -76,25 +77,55 @@ class KeySet {
   }
   private async refresh() {
     const fetcher = this.fetcher;
-    const response = await fetcher(this.url, { redirect: 'error', signal: AbortSignal.timeout(5000) });
-    if (!response.ok) throw new KeyUnavailable();
-    const jwks = object(await response.json());
-    if (!Array.isArray(jwks.keys) || jwks.keys.length < 1 || jwks.keys.length > 32) throw new KeyUnavailable();
-    const result = new Map<string, CryptoKey>();
-    for (const item of jwks.keys) {
-      const key = object(item);
-      if (key.kty !== 'RSA' || (key.alg !== undefined && key.alg !== 'RS256') ||
-          (key.use !== undefined && key.use !== 'sig') ||
-          typeof key.kid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(key.kid) ||
-          typeof key.n !== 'string' || typeof key.e !== 'string' ||
-          bytes(key.n).length < 256 || result.has(key.kid)) throw new KeyUnavailable();
-      const imported = await crypto.subtle.importKey('jwk', {
-        kty: 'RSA', n: key.n, e: key.e, alg: 'RS256', ext: true
-      }, ALG, false, ['verify']);
-      result.set(key.kid, imported);
+    // Only Google's documented endpoints, never a URL from JWT claims.
+    // The alternate Auth spelling encodes the service-account path segment.
+    const authSource = this.url === AUTH_KEYS;
+    const urls = authSource
+      ? [this.url, 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken%40system.gserviceaccount.com']
+      : [this.url, 'https://firebaseappcheck.googleapis.com/v1beta/jwks'];
+    for (let attempt = 0; attempt < urls.length; attempt++) {
+      let stage = 'fetch';
+      let status = 0;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const response = await fetcher(urls[attempt], {
+          redirect: 'error', signal: controller.signal, headers: { Accept: 'application/json' }
+        });
+        status = response.status;
+        if (!response.ok) throw new KeyUnavailable();
+        stage = 'json';
+        const jwks = object(await response.json());
+        if (!Array.isArray(jwks.keys) || jwks.keys.length < 1 || jwks.keys.length > 32) throw new KeyUnavailable();
+        stage = 'import';
+        const result = new Map<string, CryptoKey>();
+        for (const item of jwks.keys) {
+          const key = object(item);
+          if (key.kty !== 'RSA' || (key.alg !== undefined && key.alg !== 'RS256') ||
+              (key.use !== undefined && key.use !== 'sig') ||
+              typeof key.kid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(key.kid) ||
+              typeof key.n !== 'string' || typeof key.e !== 'string' ||
+              bytes(key.n).length < 256 || result.has(key.kid)) throw new KeyUnavailable();
+          const imported = await crypto.subtle.importKey('jwk', {
+            kty: 'RSA', n: key.n, e: key.e, alg: 'RS256', ext: true
+          }, ALG, false, ['verify']);
+          result.set(key.kid, imported);
+        }
+        this.keys = result;
+        this.expires = this.now() + maxAge(response);
+        return;
+      } catch (error) {
+        // Fixed categories only. Never log tokens, claims, key contents or SDK exceptions.
+        const name = error instanceof Error ? error.name : '';
+        const category = controller.signal.aborted ? 'timeout' :
+          name === 'TypeError' ? 'type-error' : name === 'DataError' ? 'key-data' : 'unavailable';
+        console.warn('[firebase-key-refresh]', { source: authSource ? 'auth' : 'app-check',
+          attempt: attempt + 1, stage, status, category });
+      } finally {
+        clearTimeout(timer);
+      }
     }
-    this.keys = result;
-    this.expires = this.now() + maxAge(response);
+    throw new KeyUnavailable();
   }
   async get(kid: string): Promise<CryptoKey> {
     const now = this.now();
@@ -179,3 +210,4 @@ export async function withFirebaseAuthentication(
   }
   return next({ uid: result.uid, appId: result.appId });
 }
+
