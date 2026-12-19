@@ -10,6 +10,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Verify health and reject unauthenticated requests without a provider call
         run: |
           url=https://bch7al-api.roomleft-usb-scanner.workers.dev
@@ -22,7 +28,8 @@ jobs:
 
       - name: Check Google public verification keys and Worker key loading
         run: |
-          node --input-type=module <<'NODE'
+          node --experimental-strip-types --input-type=module <<'NODE'
+          import { createFirebaseVerifier } from './backend/src/firebase-auth.ts';
           const sources = [
             ['auth', 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'],
             ['app-check', 'https://firebaseappcheck.googleapis.com/v1/jwks']
@@ -34,7 +41,7 @@ jobs:
               console.log(name, 'HTTP', response.status);
               if (!response.ok) continue;
               const data = await response.json();
-              console.log(name, 'key count', data.keys?.length, 'shapes', data.keys?.map(k => ({kind:k.kty,algorithm:k.alg,use:k.use,modulusBytes:typeof k.n==='string'?Buffer.from(k.n,'base64url').length:0})));
+              console.log(name, 'key count', data.keys?.length, 'shapes', data.keys?.map(k => ({kind:k.kty,algorithm:k.alg,use:k.use,kidValid:/^[A-Za-z0-9_-]{1,128}$/.test(k.kid),base64UrlValid:/^[A-Za-z0-9_-]+$/.test(k.n),modulusBytes:typeof k.n==='string'?Buffer.from(k.n,'base64url').length:0})));
               for (const k of data.keys ?? []) {
                 if (k.kty !== 'RSA' || !k.n || !k.e) continue;
                 try {
@@ -51,6 +58,8 @@ jobs:
           const fake = (kid,claims) => enc({alg:'RS256',typ:'JWT',kid})+'.'+enc(claims)+'.'+Buffer.alloc(256,1).toString('base64url');
           const id = fake(result.auth,{iss:'https://securetoken.google.com/bch7al-security',aud:'bch7al-security',sub:'invalid-probe-only',iat:now-30,auth_time:now-30,exp:now+300});
           const check = fake(result['app-check'],{iss:'https://firebaseappcheck.googleapis.com/109894459501',aud:['projects/109894459501'],sub:'1:109894459501:android:bfd892a0f71c53eba89f64',iat:now-30,exp:now+300});
+          const local = await createFirebaseVerifier()(new Request('https://example.invalid/scan',{method:'POST',headers:{Authorization:'Bearer '+id,'X-Firebase-AppCheck':check}}),{FIREBASE_PROJECT_NUMBER:'109894459501',FIREBASE_ANDROID_APP_ID:'1:109894459501:android:bfd892a0f71c53eba89f64'});
+          console.log('Exact verifier in Node with real Google keys:',local.status,local.error);
           const r = await fetch('https://bch7al-api.roomleft-usb-scanner.workers.dev/scan',{method:'POST',headers:{Authorization:'Bearer '+id,'X-Firebase-AppCheck':check,'Content-Type':'application/json'},body:'{}'});
           console.log('Worker synthetic invalid-signature probe',r.status,(await r.json()).error);
           if (r.status !== 401) process.exit(1);
