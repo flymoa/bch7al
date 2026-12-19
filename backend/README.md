@@ -8,18 +8,18 @@ From the repository root, use the checked-in lockfile with npm ci --legacy-peer-
 GET /health returns scanning:false. POST /scan returns 503. Do not deploy until reviewed.
 The existing production secret GEMINI_API_KEY must never enter source, logs or local files.
 The config targets the existing bch7al-api Worker and uses a SQLite-backed Durable Object migration.
-Global limits default to zero (fail closed). The quota RPC is not exposed by any route.
+Global limits default to zero (fail closed). The quota RPCs are not exposed by any public route.
 All reservations must use the same named Durable Object to enforce global limits atomically.
-UTC daily/monthly counters enforce 5/20 per authenticated UID. Anonymous identities can be recreated.
+UTC daily/monthly counters enforce 5/20 logical scans per authenticated UID. Anonymous identities can be recreated.
 Phase 0.2 Android sideload token acquisition was verified on a physical device after correcting the Firebase App Check signing fingerprint.
-Outstanding: configure and live-validate the backend token gate, concurrency lease and idempotency, counter cleanup, provider attempt limits, payload validation,
+Outstanding: configure and live-validate the backend token gate and quota settings, integrate the admission/attempt/settlement gate with the unchanged extraction algorithm, establish a conservative server-side input-token bound, payload validation,
 server-side extraction and safe errors, privacy review, Gemini free quota and billing verification,
 Expo native integration, automated tests and real-device regression. No production readiness claim.
 
 ## Independent typecheck
 From backend after installing Wrangler, run `npx wrangler types worker-configuration.d.ts` and `npx tsc --noEmit -p tsconfig.json`. Root Expo checks intentionally exclude backend. Do not deploy until both pass.
 
-## Provider quota policy (proposed, not implemented)
+## Provider quota policy (historical proposal, not activated)
 Dashboard free tier: 3.8 Flash 5 RPM / 20 RPD; 3.6 Flash 5 RPM / 20 RPD; 3.5 Flash Lite 15 RPM / 500 RPD; each 250000 TPM. Proposed initial caps: 4 RPM / 16 RPD for each Flash, 12 RPM / 400 RPD for Lite; 100 scans/day global pilot. Count every upstream attempt separately, use provider reset boundaries, keep global scan disabled until implementation and tests. Preserve existing model order until quality comparison.
 
 
@@ -31,3 +31,14 @@ Dashboard free tier: 3.8 Flash 5 RPM / 20 RPD; 3.6 Flash 5 RPM / 20 RPD; 3.5 Fla
 - JWT signature verification does not check Firebase session revocation, consume App Check tokens, or bind the two bearer tokens cryptographically to each other. Anonymous IDs can be recreated. Mitigate replay/abuse using admission limits, idempotency, concurrency and global provider budgets in later phases; consider stronger identity for public distribution. The debug signing certificate used for the diagnostic APK is not a production signing strategy.
 - Tests: from the root run node --experimental-strip-types backend/tests/firebase-auth.test.ts (Node 22+). Uses newly generated RSA keys and synthetic JWTs only. The Phase 0.3 GitHub workflow also generates Worker types, typechecks, and probes the local disabled scan route. It never deploys.
 - References: https://firebase.google.com/docs/auth/admin/verify-id-tokens and https://firebase.google.com/docs/app-check/custom-resource-backend/.
+
+## Phase 0.4 — atomic scan and provider quotas (not deployed)
+- A single SQLite-backed `ScanQuota` object named `global-v1` is required for every caller. Every admission and attempt is transactional; requesting a different object fails. The database stores hashed Firebase UIDs, random request and lease IDs, counters and times only; no receipt content or results. This does not change app SQLite.
+- `beginScan(verifiedUid, requestId)` admits one active scan per UID, enforces a configurable global concurrent limit and rolling admission rate, and gives the server a 120-second lease. Client request IDs must be UUIDv4 and reused for retries of the same submission. Duplicate IDs never receive a second lease while retained (at least 48 hours; maintenance may retain longer). Abandoned leases expire automatically. No user scan charged just for admission.
+- `reserveProviderAttempt(verifiedUid, requestId, lease, ordinal, model, inputTokenUpperBound)` atomically checks UTC daily/monthly logical user (5/20) and global scan caps, and per-model rolling 60-second RPM/TPM and Pacific-calendar RPD. The first permitted provider attempt charges exactly one logical scan; subsequent format retries/fallbacks consume provider allowances only. Denied permits do not charge. A timed-out/failed authorized attempt is not refunded because Google may have processed it. Ordinals start at 1, advance only on accepted permits, never repeat, and cap at 9 (three formats × three existing models). Input token bounds must be computed by the trusted server, never taken from the client; the actual conservative bounding strategy remains a Phase 0.5 gate.
+- Only one permit may be outstanding per lease. Issue the upstream call once before the returned 5-second permit deadline (otherwise abandon without refund); a 30-second minimum remaining lease is required before authorizing a call. Enforce the existing 25s per-call and 65s total deadlines, and use `settleProviderAttempt` in a finally block before requesting the next ordinal. Do not call the provider following a duplicate/ambiguous reservation outcome. `finishScan` cannot terminate an outstanding attempt and does not refund quota. A crashed caller cannot keep a lease indefinitely; a new request may begin after expiry. No receipt result replay/cache is implemented; duplicate submission needs safe user feedback rather than invisible resending.
+- Cleanup uses bounded indexed deletion in a recurring alarm while data exists. Old UTC period counters, Pacific provider-day counters, rolling events and expired request metadata are removed. Per-user quotas are per authenticated UID, not proof of a unique human. Anonymous recreation remains possible; edge protections against unauthorized traffic and global limits are required before launch.
+- All new global settings remain zero/empty by default (`GLOBAL_CONCURRENT_LIMIT`, `GLOBAL_ADMISSIONS_PER_MINUTE`, `PROVIDER_LIMITS_JSON`); the existing global daily/monthly limits remain zero. Provider JSON must contain exactly the three existing model IDs with positive integer `rpm`, `rpd` and `tpm` caps. Check actual project quotas and free tier/billing before choosing values. Gemini limits are project-wide, so other clients on the same provider project can still consume quota. No promise of zero 429s or zero cost without provider billing safeguards.
+- Current `/scan` always returns 503 regardless of config. No application source, prompt, model selection, parser, camera, database, or image preprocessing changed. No new dependencies installed in the project, no upstream request and no deployment. Tests run SQLite with synthetic limits, then actual local Durable Object RPCs with a test-only in-memory Worker entry point. The production Worker still exposes no quota RPC over HTTP.
+- Official provider reset semantics: https://ai.google.dev/gemini-api/docs/rate-limits. Cloudflare SQLite transactions: https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/.
+

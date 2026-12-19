@@ -1,37 +1,48 @@
 import { DurableObject } from "cloudflare:workers";
+import { QuotaPolicy, quotaUserKey, type QuotaEnv } from "./quota";
 
-interface Env {
+interface Env extends QuotaEnv {
   FIREBASE_PROJECT_NUMBER: string;
   FIREBASE_ANDROID_APP_ID: string;
   SCAN_QUOTA: DurableObjectNamespace<ScanQuota>;
-  SCAN_ENABLED: string;
-  GLOBAL_DAILY_LIMIT: string;
-  GLOBAL_MONTHLY_LIMIT: string;
 }
-type Counter = { day: string; month: string; daily: number; monthly: number };
-function increment(old: Counter | undefined, day: string, month: string): Counter {
-  return { day, month, daily: (old?.day === day ? old.daily : 0) + 1,
-    monthly: (old?.month === month ? old.monthly : 0) + 1 };
-}
-// Internal RPC only. No public route calls this until scan admission and provider budgets are implemented.
+// Every future scan must use exactly this single object. Never shard by UID.
+const QUOTA_OBJECT_NAME = "global-v1";
+const CLEANUP_INTERVAL = 24 * 60 * 60 * 1000;
 export class ScanQuota extends DurableObject<Env> {
-  async reserve(uid: string) {
-    const daily = Number(this.env.GLOBAL_DAILY_LIMIT);
-    const monthly = Number(this.env.GLOBAL_MONTHLY_LIMIT);
-    if (!uid || uid.length > 128 || !Number.isSafeInteger(daily) || daily <= 0 ||
-        !Number.isSafeInteger(monthly) || monthly <= 0) return { allowed: false };
-    const day = new Date().toISOString().slice(0, 10);
-    const month = day.slice(0, 7);
-    return this.ctx.storage.transaction(async tx => {
-      const userKey = "user:" + uid;
-      const user = increment(await tx.get<Counter>(userKey), day, month);
-      const global = increment(await tx.get<Counter>("global"), day, month);
-      if (user.daily > 5 || user.monthly > 20 || global.daily > daily || global.monthly > monthly)
-        return { allowed: false };
-      await tx.put(userKey, user);
-      await tx.put("global", global);
-      return { allowed: true, dailyRemaining: 5 - user.daily, monthlyRemaining: 20 - user.monthly };
-    });
+  private policy: QuotaPolicy;
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    if (ctx.id.toString() !== env.SCAN_QUOTA.idFromName(QUOTA_OBJECT_NAME).toString()) {
+      throw new Error("invalid_quota_object");
+    }
+    // Synchronous migrations complete before the constructor returns.
+    this.policy = new QuotaPolicy({
+      query: (statement, ...params) => this.ctx.storage.sql.exec(statement, ...params).toArray(),
+      transaction: fn => this.ctx.storage.transactionSync(fn)
+    }, env);
+  }
+  // Internal RPC only: UID comes from the verified Firebase authorization gate.
+  async beginScan(uid: string, requestId: string) {
+    const result = this.policy.begin(await quotaUserKey(uid), requestId);
+    if (result.allowed && await this.ctx.storage.getAlarm() === null) {
+      await this.ctx.storage.setAlarm(Date.now() + CLEANUP_INTERVAL);
+    }
+    return result;
+  }
+  async reserveProviderAttempt(uid: string, requestId: string, lease: string, ordinal: number,
+      model: string, inputTokenUpperBound: number) {
+    return this.policy.reserveAttempt(await quotaUserKey(uid), requestId, lease, ordinal, model, inputTokenUpperBound);
+  }
+  async settleProviderAttempt(uid: string, requestId: string, lease: string, ordinal: number) {
+    return this.policy.settleAttempt(await quotaUserKey(uid), requestId, lease, ordinal);
+  }
+  async finishScan(uid: string, requestId: string, lease: string) {
+    return this.policy.finish(await quotaUserKey(uid), requestId, lease);
+  }
+  async alarm() {
+    const { more, hasData } = this.policy.cleanup();
+    if (more || hasData) await this.ctx.storage.setAlarm(Date.now() + (more ? 60_000 : CLEANUP_INTERVAL));
   }
 }
 export default {
@@ -39,8 +50,8 @@ export default {
     const path = new URL(request.url).pathname;
     if (request.method === "GET" && path === "/health")
       return Response.json({ status: "ok", scanning: false }, { headers: { "Cache-Control": "no-store" } });
+    // Hard stop even if environment flags change. Phase 0.4 does not enable scans.
     if (path === "/scan") return Response.json({ error: "scanner_disabled" }, { status: 503 });
     return Response.json({ error: "not_found" }, { status: 404 });
   }
 };
-

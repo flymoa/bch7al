@@ -23,6 +23,8 @@ jobs:
           cache: npm
       - name: Verify Firebase JWT and authorization gate
         run: node --experimental-strip-types backend/tests/firebase-auth.test.ts
+      - name: Verify quota policy using SQLite
+        run: node --experimental-strip-types backend/tests/quota.test.ts
       - name: Install locked dependencies
         run: npm ci --legacy-peer-deps
       - name: Generate Worker types and typecheck
@@ -30,6 +32,9 @@ jobs:
         run: |
           ../node_modules/.bin/wrangler types worker-configuration.d.ts
           ../node_modules/.bin/tsc --noEmit -p tsconfig.json
+      - name: Test concurrent quota RPCs in local Durable Object
+        run: node backend/tests/quota-worker.test.mjs
       - name: Check disabled scan route in local Worker
         working-directory: backend
         run: bash tests/disabled-scan.sh
+

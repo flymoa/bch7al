@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { QuotaPolicy, quotaUserKey, MODELS, LEASE_MS, CALL_BUDGET_MS, MAX_ATTEMPTS, CALL_START_GRACE_MS, providerDay, type QuotaEnv, type QuotaDb } from '../src/quota.ts';
+
+const base: QuotaEnv = {
+  SCAN_ENABLED: 'true', GLOBAL_DAILY_LIMIT: '1000', GLOBAL_MONTHLY_LIMIT: '10000',
+  GLOBAL_CONCURRENT_LIMIT: '10', GLOBAL_ADMISSIONS_PER_MINUTE: '1000',
+  PROVIDER_LIMITS_JSON: JSON.stringify(Object.fromEntries(MODELS.map(m => [m, { rpm: 1000, rpd: 10000, tpm: 1000000 }])))
+};
+const start = Date.parse('2026-12-10T12:00:00Z');
+const user = await quotaUserKey('user-a');
+const other = await quotaUserKey('user-b');
+const third = await quotaUserKey('user-c');
+assert.notEqual(user, other);
+assert.equal(user.length, 64);
+const id = () => crypto.randomUUID();
+function fixture(overrides: Partial<QuotaEnv> = {}, date = start) {
+  let now = date;
+  const sqlite = new DatabaseSync(':memory:');
+  let fail = false;
+  const db: QuotaDb = {
+    query(sql, ...params) {
+      if (fail && sql.startsWith('INSERT INTO provider_counts')) throw new Error('injected storage failure');
+      return sqlite.prepare(sql).all(...params);
+    },
+    transaction(fn) {
+      sqlite.exec('BEGIN IMMEDIATE');
+      try { const result = fn(); sqlite.exec('COMMIT'); return result; }
+      catch (e) { sqlite.exec('ROLLBACK'); throw e; }
+    }
+  };
+  const env = { ...base, ...overrides };
+  const f = { p: new QuotaPolicy(db, env, () => now), db,
+    now: () => now,
+    advance: (ms: number) => { now += ms; },
+    jump: (date: string) => { now = Date.parse(date); },
+    fail: (value: boolean) => { fail = value; },
+    restart: () => { f.p = new QuotaPolicy(db, env, () => now); }
+  };
+  return f;
+}
+const denied = (reason: string) => ({ allowed: false, reason });
+function begin(f: ReturnType<typeof fixture>, uid = user, requestId = id()) {
+  const r = f.p.begin(uid, requestId);
+  assert.equal(r.allowed, true, JSON.stringify(r));
+  if (!r.allowed) throw new Error(r.reason);
+  return { ...r, requestId, uid };
+}
+type Scan = ReturnType<typeof begin>;
+function attempt(f: ReturnType<typeof fixture>, s: Scan, n = 1, model: string = MODELS[0], tokens = 100) {
+  return f.p.reserveAttempt(s.uid, s.requestId, s.lease, n, model, tokens);
+}
+function settle(f: ReturnType<typeof fixture>, s: Scan, n = 1) {
+  assert.equal(f.p.settleAttempt(s.uid, s.requestId, s.lease, n), true);
+}
+function finish(f: ReturnType<typeof fixture>, s: Scan) {
+  assert.equal(f.p.finish(s.uid, s.requestId, s.lease), true);
+}
+function scan(f: ReturnType<typeof fixture>, uid = user) {
+  const s = begin(f, uid);
+  const r = attempt(f, s);
+  assert.ok(r.allowed);
+  settle(f,s); finish(f,s);
+  return r;
+}
+for (const overrides of [
+  { SCAN_ENABLED: 'false' }, { GLOBAL_DAILY_LIMIT: '0' }, { GLOBAL_MONTHLY_LIMIT: 'NaN' },
+  { GLOBAL_CONCURRENT_LIMIT: '0' }, { GLOBAL_ADMISSIONS_PER_MINUTE: '0' }, { PROVIDER_LIMITS_JSON: '{}' },
+  { PROVIDER_LIMITS_JSON: JSON.stringify(Object.fromEntries(MODELS.map(m => [m,{rpm:1,rpd:1}])) ) }
+]) assert.deepEqual(fixture(overrides).p.begin(user, id()), denied('disabled'));
+{
+  const f = fixture();
+  assert.deepEqual(f.p.begin(user, 'bad'), denied('invalid'));
+  assert.deepEqual(f.p.begin('raw-uid', id()), denied('invalid'));
+  const s = begin(f);
+  assert.deepEqual(f.p.begin(user, s.requestId.toUpperCase()), denied('duplicate'));
+  assert.deepEqual(f.p.begin(user, id()), denied('busy'));
+  assert.deepEqual(attempt(f, { ...s, uid: other }), denied('lease_expired'));
+  assert.deepEqual(attempt(f, { ...s, lease: id() }), denied('lease_expired'));
+  assert.deepEqual(attempt(f, s, 2), denied('invalid'));
+  assert.deepEqual(attempt(f, s, 1, 'unknown'), denied('invalid'));
+  assert.deepEqual(attempt(f, s, 1, MODELS[0], 0), denied('invalid'));
+  assert.deepEqual(attempt(f, s), { allowed:true,dailyRemaining:4,monthlyRemaining:19,attemptNumber:1,permitExpiresAt:f.now()+CALL_START_GRACE_MS });
+  assert.deepEqual(attempt(f, s), denied('duplicate'));
+  assert.deepEqual(attempt(f, s, 2, MODELS[1]), denied('attempt_in_flight'));
+  assert.equal(f.p.finish(s.uid,s.requestId,s.lease), false);
+  assert.equal(f.p.settleAttempt(s.uid,s.requestId,s.lease,2), false);
+  settle(f,s);
+  for (let n=2; n<=MAX_ATTEMPTS; n++) {
+    assert.deepEqual(attempt(f,s,n,MODELS[(n-1)%3]), {allowed:true,dailyRemaining:4,monthlyRemaining:19,attemptNumber:n,permitExpiresAt:f.now()+CALL_START_GRACE_MS});
+    settle(f,s,n);
+  }
+  assert.deepEqual(attempt(f,s,MAX_ATTEMPTS+1), denied('attempt_limit'));
+  finish(f,s);
+  assert.deepEqual(f.p.begin(user,s.requestId), denied('duplicate'));
+  for (let n=0;n<4;n++) scan(f);
+  assert.deepEqual(f.p.begin(user,id()), denied('user_daily'));
+  assert.equal(scan(f,other).dailyRemaining,4);
+  f.restart();
+  assert.deepEqual(f.p.begin(user,id()), denied('user_daily'), 'durable database survives policy restart');
+  f.jump('2026-12-11T00:00:00Z');
+  assert.equal(scan(f).monthlyRemaining,14);
+  for (let n=0;n<4;n++) scan(f);
+  for (const day of [12,13]) {
+    f.jump('2026-12-' + day + 'T00:00:00Z');
+    for (let n=0;n<5;n++) scan(f);
+  }
+  f.jump('2026-12-14T00:00:00Z');
+  assert.deepEqual(f.p.begin(user,id()),denied('user_monthly'));
+  f.jump('2027-01-01T00:00:00Z');
+  assert.equal(scan(f).monthlyRemaining,19);
+}
+{
+  const f=fixture({GLOBAL_DAILY_LIMIT:'1',GLOBAL_MONTHLY_LIMIT:'2',GLOBAL_CONCURRENT_LIMIT:'2'});
+  const a=begin(f,user), b=begin(f,other);
+  assert.deepEqual(f.p.begin(third,id()),denied('busy'));
+  assert.ok(attempt(f,a).allowed);
+  assert.deepEqual(attempt(f,b),denied('global_daily'));
+  settle(f,a); finish(f,a); finish(f,b);
+  f.jump('2026-12-11T00:00:00Z');
+  scan(f,other);
+  f.jump('2026-12-12T00:00:00Z');
+  assert.deepEqual(f.p.begin(third,id()),denied('global_monthly'));
+}
+{
+  const f=fixture({GLOBAL_ADMISSIONS_PER_MINUTE:'1'});
+  const a=begin(f); finish(f,a); // abandoned before attempt: no user scan charged
+  assert.deepEqual(f.p.begin(other,id()),denied('admission_rate'));
+  f.advance(60000);
+  assert.equal(scan(f).dailyRemaining,4);
+}
+{
+  const f=fixture();
+  const a=begin(f);
+  f.advance(LEASE_MS-CALL_BUDGET_MS+1);
+  assert.deepEqual(attempt(f,a),denied('lease_expired'));
+  f.advance(CALL_BUDGET_MS);
+  const b=begin(f);
+  assert.deepEqual(f.p.begin(user,a.requestId),denied('duplicate'));
+  assert.deepEqual(attempt(f,a),denied('lease_expired'));
+  assert.equal(f.p.finish(user,a.requestId,a.lease),true);
+  assert.deepEqual(f.p.begin(user,id()),denied('busy'), 'stale finish cannot release newer lease');
+  assert.ok(attempt(f,b).allowed); settle(f,b); finish(f,b);
+  assert.equal(f.p.cleanup().hasData,true);
+  f.jump('2027-02-01T00:00:00Z');
+  assert.equal(f.p.cleanup().hasData,false);
+}
+{
+  const caps = JSON.stringify(Object.fromEntries(MODELS.map(m=>[m,{rpm:2,rpd:3,tpm:150}])));
+  const f=fixture({PROVIDER_LIMITS_JSON:caps},Date.parse('2026-12-10T07:59:00Z'));
+  const a=begin(f);
+  assert.deepEqual(attempt(f,a,1,MODELS[0],151),denied('provider_tpm'));
+  assert.equal(scan(f,other).dailyRemaining,4); // 100 TPM
+  assert.deepEqual(attempt(f,a),denied('provider_tpm'));
+  assert.ok(attempt(f,a,1,MODELS[0],50).allowed); settle(f,a);
+  assert.deepEqual(attempt(f,a,2,MODELS[0],1),denied('provider_rpm'));
+  assert.ok(attempt(f,a,2,MODELS[1],100).allowed); settle(f,a,2); finish(f,a);
+  f.advance(60000); // Pacific midnight in winter, RPM/TPM window drained
+  assert.ok(scan(f).allowed);
+  f.advance(60000); scan(f); f.advance(60000); scan(f); f.advance(60000);
+  const b=begin(f,third);
+  assert.deepEqual(attempt(f,b),denied('provider_rpd'));
+  assert.deepEqual(attempt(f,b,1,MODELS[2]),{allowed:true,dailyRemaining:4,monthlyRemaining:19,attemptNumber:1,permitExpiresAt:f.now()+CALL_START_GRACE_MS});
+  settle(f,b); finish(f,b);
+}
+{
+  const f=fixture(); const a=begin(f);
+  f.fail(true); assert.throws(()=>attempt(f,a), /injected storage failure/);
+  f.fail(false);
+  assert.deepEqual(attempt(f,a),{allowed:true,dailyRemaining:4,monthlyRemaining:19,attemptNumber:1,permitExpiresAt:f.now()+CALL_START_GRACE_MS});
+  settle(f,a); finish(f,a);
+}
+assert.equal(providerDay(Date.parse('2026-12-10T07:59:59Z')),'2026-12-09');
+assert.equal(providerDay(Date.parse('2026-12-10T08:00:00Z')),'2026-12-10');
+assert.equal(providerDay(Date.parse('2026-07-10T06:59:59Z')),'2026-07-09');
+assert.equal(providerDay(Date.parse('2026-07-10T07:00:00Z')),'2026-07-10');
+console.log('Quota policy passed: SQLite transactions, quotas, leases, retries, rollback, reset, cleanup and fail-closed configuration.');
