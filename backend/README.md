@@ -51,3 +51,20 @@ Dashboard free tier: 3.8 Flash 5 RPM / 20 RPD; 3.6 Flash 5 RPM / 20 RPD; 3.5 Fla
 - `GEMINI_INPUT_TOKEN_UPPER_BOUND` defaults to zero. The reservation floor is UTF-8 text/schema bytes plus image allowance and overhead; this is an estimate, NOT proof of Google's actual input token usage. Before release confirm actual project/model quotas, conservative accounting against real provider usage, CPU/memory and payload limits on Cloudflare Free, retention/privacy implications of Google's free tier, and production app signing/Play Integrity. Configure provider billing safely; quotas alone cannot promise zero costs.
 - `SCAN_RELEASE_READY` is hardcoded false, `SCAN_ENABLED` false, and all global limits zero/empty. No production activation or deployment is part of this phase. Never distribute this build as an enabled scanner. Existing APKs retain their old direct transport until the release is validated; after migration revoke/rotate previously exposed provider keys and plan removal of the obsolete local preference (not read by this version).
 - Automated tests use only mock provider and synthetic identities/images, plus the existing local Durable Object tests. Run `npx tsx tests/secure-scan.test.ts` and `npx tsx tests/gemini.test.ts` at the repository root. A real end-to-end test is required only once a reviewed pilot is live.
+
+
+## Phase 0.6 — verified account limits and pilot release gates (2026-12-19)
+Account evidence supplied by owner: Bch7al Gemini project is free tier, no billing account; Workers current plan Free ($0), 100000 requests/day, 10 ms CPU/request, 50 subrequests/request. Gemini dashboard shows the following project limits (RPM / input TPM / RPD):
+- gemini-3.8-flash: 5 / 250000 / 20
+- gemini-3.6-flash: 5 / 250000 / 20
+- gemini-3.5-flash-lite: 15 / 250000 / 500
+The displayed utilization figures are peaks over 28 days, not remaining quota. Existing direct APK traffic shares the provider project budget.
+
+Selected pilot policy (not activated): one allowlisted verified Firebase UID, 5 logical scans/day and 20/month globally, one concurrent scan, 4 admissions/minute. Proposed provider caps (RPM / TPM / RPD): 4 / 200000 / 16 for each Flash; 12 / 200000 / 400 for Lite. These are internal ceilings, not guaranteed provider availability. Keep the token reservation bound unset until validated against real provider usage; historical average tokens are not a safe upper bound.
+
+Release order:
+1. Implement and test a server-side pilot UID allowlist before body parsing or quota admission; missing allowlist must fail closed. Do not use a client-supplied UID. Preserve the hard release gate until review.
+2. Verify actual Worker URL, deployment/migration state, and secret presence through authenticated Cloudflare access. Never print or request the secret in chat. Preserve existing Worker until rollback is prepared. No billing upgrade.
+3. Pin the exact reviewed HTTPS endpoint in the runtime APK build; verify the embedded endpoint and signer, and retain the current APK/data. The current CI workflow does not set EXPO_PUBLIC_BCH7AL_SCAN_URL; a green native compile is not a usable secure scanner.
+4. Review Gemini free-tier receipt data handling and disclose it before using personal receipts. Start with a synthetic receipt. Measure actual Worker CPU, provider usage, end-to-end latency and error outcomes. A local test does not establish compliance with the deployed 10 ms CPU limit.
+5. Enable only the allowlisted pilot after the preceding gates, verify unauthorized rejection, successful scan and quota accounting, and retain an immediate disable/rollback path. No public release or key revocation until the pilot passes. Do not ask the owner to repeat account screenshots.
