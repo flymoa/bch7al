@@ -93,3 +93,23 @@ const count = requests;
 assert.deepEqual(await verify(req(newId), config), unavailable);
 assert.equal(requests, count, 'outage cooldown limits repeated requests');
 console.log('Firebase backend security checks passed (real RSA signatures, synthetic tokens only).');
+
+// A transient failure of either primary Google endpoint must not prevent
+// a legitimate signature from being checked against its official alternate.
+let alternateCount = 0;
+const fallbackVerify = createFirebaseVerifier((async (url: string) => {
+  if (url.includes('securetoken@') || url.endsWith('/v1/jwks')) return new Response(null, { status: 503 });
+  if (url.includes('securetoken%40')) {
+    alternateCount++;
+    return Response.json({ keys: [a.publicKey] }, { headers: { 'Cache-Control': 'max-age=60' } });
+  }
+  if (url.endsWith('/v1beta/jwks')) {
+    alternateCount++;
+    return Response.json({ keys: [b.publicKey] }, { headers: { 'Cache-Control': 'max-age=60' } });
+  }
+  throw new Error('Unexpected destination');
+}) as typeof fetch, () => auth.iat * 1000 + 1000);
+assert.deepEqual(await fallbackVerify(req(), config), allowed);
+assert.equal(alternateCount, 2);
+assert.deepEqual(await fallbackVerify(req(await token(rogue, auth, { kid: 'auth' })), config), denied);
+console.log('Official alternate public-key endpoints preserve signature validation.');
