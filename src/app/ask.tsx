@@ -87,7 +87,7 @@ export default function Ask() {
                 <View style={st.question}><Text style={st.questionText}>bch7al {picked.name} ?</Text></View>
               </Pop>
               <Pop>
-                <View style={st.answer} accessible accessibilityLabel={display ? `${money(display.price)} dirhams chez ${display.store}` : "Pas de prix disponible"}>
+                <View style={st.answer} accessible accessibilityLabel={display ? `${money(display.price)} dirhams chez ${display.store}, le ${shortDate(display.date)}${display.promo ? ', promo' : `, ${priceAgeLabel(display.date, asOf)}`}` : "Pas de prix disponible"}>
                   <Text style={st.answerOver}>{best ? (comparable > 1 ? 'MOINS CHER NOTÉ HORS PROMO' : 'PRIX NOTÉ HORS PROMO') : 'DERNIER PRIX NOTÉ'}</Text>
                   <View style={st.answerRow}>
                     <Text style={st.answerPrice} adjustsFontSizeToFit numberOfLines={1}>{display ? money(display.price) : '—'}</Text>
@@ -95,7 +95,7 @@ export default function Ask() {
                   </View>
                   {display ? <Text style={st.answerMeta}>chez <Text style={st.strong}>{display.store}</Text> · le {shortDate(display.date)}{display.promo ? ' · promo' : ` · ${priceAgeLabel(display.date, asOf)}`}</Text> : null}
                   <Text style={st.answerSmall}>
-                    {usual !== null ? `${reference.count === 1 ? 'Dernière référence' : 'Habituel'} : ${money(usual)} DH${reference.count < 3 ? ' · historique limité' : ''}` : 'Référence insuffisante'}
+                    {usual !== null ? `${reference.count === 1 ? 'Dernière référence' : 'Habituel'} : ${money(usual)} DH${reference.count < 3 ? ' · historique limité' : ''}${reference.latestDate ? ` · dernier prix de référence ${priceAgeLabel(reference.latestDate, asOf)}` : ''}` : 'Référence insuffisante'}
                     {!best ? ' · aucun prix hors promo' : ''}
                     {base && picked.unit !== base.base ? ` · ${money(base.price)} DH/${base.base}` : ''}
                     {picked.unit === 'kg' && display ? ` · ${ryal(display.price)}` : ''}
@@ -123,10 +123,10 @@ export default function Ask() {
                       </View>
                       <Text style={[st.verdictText, { color: v.kind === 'high' ? pc.upFg : v.kind === 'good' ? pc.downFg : pc.sameFg }]}>
                         {v.kind === 'normal'
-                          ? `À peu près ce que tu paies d'habitude (${money(usual ?? 0)} DH).`
-                          : `${v.change < 0 ? '−' : '+'}${pct(v.change)} : ${v.change < 0 ? 'moins' : 'plus'} cher que d'habitude (${money(usual ?? 0)} DH).`}
-                        {best && seenPrice > best.price + 0.005 ? ` Tu l'as eu à ${money(best.price)} chez ${best.store}.` : ''}
-                        {` · ${reference.count} jours d’achat`}
+                          ? `Proche de ta référence (${money(usual ?? 0)} DH).`
+                          : `${v.change < 0 ? '−' : '+'}${pct(v.change)} : ${v.change < 0 ? 'moins' : 'plus'} cher que ta référence (${money(usual ?? 0)} DH).`}
+                        {best && seenPrice > best.price + 0.005 ? ` Tu l'as eu à ${money(best.price)} chez ${best.store} le ${shortDate(best.date)} (${priceAgeLabel(best.date, asOf)}).` : ''}
+                        {` · ${plural(reference.count, 'jour d’achat', 'jours d’achat')}${reference.latestDate ? ` · dernier prix de référence ${priceAgeLabel(reference.latestDate, asOf)}` : ''}`}
                       </Text>
                     </View>
                   </Pop>
