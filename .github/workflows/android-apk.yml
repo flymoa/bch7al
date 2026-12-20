@@ -14,6 +14,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      KOTLIN_VERSION: '2.4.20'
     steps:
       - uses: actions/checkout@v4
 
@@ -27,6 +29,15 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Check exact Expo compiler publications
+        shell: bash
+        run: |
+          base=https://repo.maven.apache.org/maven2
+          # Expo SDK 58 uses compiler plugins published for exact Kotlin versions.
+          for coordinate in "io/github/expo/pika/pika-compiler/1.1.0-${KOTLIN_VERSION}/pika-compiler-1.1.0-${KOTLIN_VERSION}" "io/github/expo/expo-modules-v2-compiler-plugin/0.3.0-${KOTLIN_VERSION}/expo-modules-v2-compiler-plugin-0.3.0-${KOTLIN_VERSION}"; do
+            curl --fail --silent --show-error --retry 2 --max-time 30 -o /dev/null "$base/$coordinate.pom"
+            echo "Available: $coordinate"
+          done
       - name: Install
         run: npm ci --legacy-peer-deps
 
@@ -36,14 +47,52 @@ jobs:
           npm test
           npx tsx scripts/design-doc.ts --check
 
+      - name: Prepare required Firebase configuration
+        env:
+          FIREBASE_CONFIG: ${{ secrets.BCH7AL_FIREBASE_CONFIG }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const packageName = require('./app.json').expo.android.package;
+          if (!process.env.FIREBASE_CONFIG) throw new Error('Missing BCH7AL_FIREBASE_CONFIG; refusing to publish a nonfunctional scan build');
+          const config = JSON.parse(process.env.FIREBASE_CONFIG);
+          if (config.project_info?.project_id !== 'bch7al-security' ||
+              !config.client?.some(c => c.client_info?.android_client_info?.package_name === packageName)) {
+            throw new Error('Firebase project or package mismatch');
+          }
+          fs.writeFileSync('google-services.json', JSON.stringify(config));
+          NODE
+
       - name: Generate the Android project
         run: npx expo prebuild --platform android --no-install
 
       - name: Build APK
         working-directory: android
+        env:
+          EXPO_PUBLIC_BCH7AL_SCAN_URL: https://bch7al-api.roomleft-usb-scanner.workers.dev/scan
+          EXPO_PUBLIC_BCH7AL_RUNTIME_DIAGNOSTICS: 'false'
         # Code shrinking (R8) is off: it renames classes that Google's on-device text
         # recognition looks up by name, which made receipt scanning crash.
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a -Pandroid.enableMinifyInReleaseBuilds=false -Pandroid.enableShrinkResourcesInReleaseBuilds=false
+        run: ./gradlew assembleRelease --no-daemon "-Pandroid.kotlinVersion=$KOTLIN_VERSION" -PreactNativeArchitectures=arm64-v8a,armeabi-v7a -Pandroid.enableMinifyInReleaseBuilds=false -Pandroid.enableShrinkResourcesInReleaseBuilds=false
+
+      - name: Verify embedded JS bundle
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile('android/app/build/outputs/apk/release/app-release.apk') as apk:
+              bundle = apk.getinfo('assets/index.android.bundle')
+              assert bundle.file_size > 0, 'Missing or empty JS bundle'
+              assert b'https://bch7al-api.roomleft-usb-scanner.workers.dev/scan' in apk.read(bundle), 'Missing pinned pilot endpoint'
+              print('Embedded JavaScript bundle verified:', bundle.file_size, 'bytes')
+          PY
+      - name: Verify APK signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | tee signing-certificate.txt
+          grep -Ei 'certificate SHA-256 digest: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c$' signing-certificate.txt
 
       - name: Rename
         run: cp android/app/build/outputs/apk/release/app-release.apk bch7al.apk
