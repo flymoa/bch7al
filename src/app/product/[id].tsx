@@ -175,7 +175,7 @@ export default function ProductDetail() {
               {base && product.unit !== base.base ? <Text style={t.meta}>soit {money(base.price)} DH/{base.base}</Text> : null}
             </View>
             <Text style={t.meta}>Dernier achat le {shortDate(last.date)} chez {last.store}</Text>
-            {referenceNow.usual !== null ? <Text style={t.meta}>{referenceNow.count === 1 ? 'Dernière référence' : 'Prix habituel'} : {money(referenceNow.usual)} DH{referenceNow.count < 3 ? ' · historique limité' : ''}</Text> : null}
+            {referenceNow.usual !== null ? <Text style={t.meta}>{referenceNow.count === 1 ? 'Dernière référence' : 'Prix habituel'} : {money(referenceNow.usual)} DH{referenceNow.count < 3 ? ' · historique limité' : ''}{referenceNow.latestDate ? ` · dernier prix de référence ${priceAgeLabel(referenceNow.latestDate)}` : ''}</Text> : null}
           </View>
         )}
 
