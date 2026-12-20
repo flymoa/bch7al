@@ -33,7 +33,8 @@ export function priceReference(history: readonly Observation[], asOf = todayIso(
   const recent = [...days.entries()].sort((a, b) => b[0].localeCompare(a[0])).slice(0, REFERENCE_DAYS);
   const prices = recent.map(([, d]) => d.spend / d.qty).sort((a,b) => a-b);
   const mid = Math.floor(prices.length / 2);
-  return { count: prices.length, usual: prices.length ? (prices[mid] + prices[Math.floor((prices.length - 1)/2)]) / 2 : null };
+  return { count: prices.length, usual: prices.length ? (prices[mid] + prices[Math.floor((prices.length - 1)/2)]) / 2 : null,
+    latestDate: recent[0]?.[0] ?? null };
 }
 
 /** Most recent eligible regular observation per store; otherwise retain last paid price as history only.
