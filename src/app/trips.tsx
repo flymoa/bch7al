@@ -2,7 +2,6 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
-import { CountUp } from '@/components/motion';
 import { Empty, Group, Pill, Row, Screen, Tile, TopBar, openNewTrip, t } from '@/components/ui';
 import { listMonths, listTrips, type TripRow } from '@/db';
 import { currentMonth, longDate, money, moneyShort, monthLabel, plural } from '@/format';
@@ -53,7 +52,7 @@ export default function Trips() {
               <View>
                 <Text style={t.meta}>{monthLabel(month)} · {plural(trips.length, 'course', 'courses')}</Text>
                 <View style={st.totalRow}>
-                  <CountUp style={st.total} value={total} format={moneyShort} />
+                  <Text style={st.total}>{moneyShort(total)}</Text>
                   <Text style={st.unit}>DH</Text>
                 </View>
               </View>
