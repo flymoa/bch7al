@@ -1,8 +1,8 @@
 // The bch7al? component kit. Every screen is built from these, and these only read
 // tokens (src/tokens.ts) through the theme — no hex values, no stray numbers.
 import { router } from 'expo-router';
-import { useState, type ReactNode, type Ref } from 'react';
-import { Animated, Modal, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type TextStyle, type ViewStyle } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Animated, Easing, Modal, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type TextStyle, type ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, Line, Path, Pattern, Polyline, Rect, Text as SvgText } from 'react-native-svg';
 import { Icon, type IconName } from '@/components/icon';
@@ -18,9 +18,17 @@ export type Tab = 'home' | 'products' | 'list' | 'month';
 
 export function Screen({ children, tab, edgeColor }: { children: ReactNode; tab?: Tab; edgeColor?: string }) {
   const insets = useSafeAreaInsets();
+  const reduce = useReducedMotion();
+  const offset = useRef(new Animated.Value(tab && !reduce ? 6 : 0)).current;
+  useEffect(() => {
+    if (!tab || reduce) { offset.setValue(0); return; }
+    const animation = Animated.timing(offset, { toValue: 0, duration: 180, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [offset, reduce, tab]);
   return (
     <SafeAreaView style={[s.screen, edgeColor ? { backgroundColor: edgeColor } : null]} edges={['top', 'left', 'right']}>
-      <View style={s.flex}>{children}</View>
+      <Animated.View style={[s.flex, { transform: [{ translateY: offset }] }]}>{children}</Animated.View>
       {tab ? <BottomBar active={tab} bottom={insets.bottom} /> : <View style={{ height: insets.bottom, backgroundColor: colors.bg }} />}
     </SafeAreaView>
   );
