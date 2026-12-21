@@ -53,6 +53,12 @@ async function main() {
   assert.equal((await s.request({requestId:id,image:'notjpeg'})).status,400);
   assert.equal((await s.request(undefined,{...env,GEMINI_INPUT_TOKEN_UPPER_BOUND:'0'})).status,503);
   assert.deepEqual(s.events,[]);
+  s=setup();
+  const publicEnv={...env,PILOT_UID:'original-owner',PILOT_ENABLED:'true',PUBLIC_SCANNING_ENABLED:'true'};
+  assert.equal((await s.request(undefined,publicEnv,false)).status,401);
+  assert.deepEqual(s.events,[]);
+  assert.equal((await s.request(undefined,publicEnv)).status,200);
+  s=setup({deny:'user_daily'}); assert.equal((await s.request(undefined,publicEnv)).status,429);
   s=setup({failFirst:true});
   let r=await s.request({requestId:id,image,preferred:'unsupported'});
   assert.equal(r.status,200);
