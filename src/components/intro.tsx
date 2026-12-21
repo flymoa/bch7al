@@ -21,8 +21,10 @@ export function Intro({ ready, onDone }: { ready: boolean; onDone: () => void })
   useEffect(() => {
     if (played || reduce === null) return;
     if (reduce) {
-      pop.setValue(1); draw.setValue(1); word.setValue(1); setPlayed(true);
-      return;
+      pop.setValue(1); draw.setValue(1); word.setValue(1);
+      // Complete on the next frame, after the static splash is published.
+      const frame = requestAnimationFrame(() => setPlayed(true));
+      return () => cancelAnimationFrame(frame);
     }
     const animation = Animated.parallel([
       Animated.spring(pop, { toValue: 1, useNativeDriver: true, ...spring({ ratio: 0.7, stiffness: 700 }) }),
