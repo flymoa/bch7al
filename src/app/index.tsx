@@ -127,7 +127,7 @@ export default function Home() {
 
         {trips && trips.length > 0 ? (
           <FadeIn index={1}>
-            <SectionHeader title="Dernières courses" action="Tout voir" onAction={() => router.push('/trips')} />
+            <SectionHeader compact title="Dernières courses" action="Tout voir" onAction={() => router.push('/trips')} />
             <Group>
               {trips.map((trip, i) => (
                 <Row
@@ -148,7 +148,7 @@ export default function Home() {
 
         {moves.length > 0 ? (
           <FadeIn index={2}>
-            <SectionHeader title="Ça a bougé ce mois" action="Produits" onAction={() => router.replace('/products?sort=moves')} />
+            <SectionHeader compact title="Ça a bougé ce mois" action="Produits" onAction={() => router.replace('/products?sort=moves')} />
             <Group>
               {moves.map((m, i) => (
                 <Row
