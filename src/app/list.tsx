@@ -100,7 +100,7 @@ export default function ShoppingList() {
                       const on = x.store === shown.store;
                       return (
                         <Pressable key={x.store} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`${x.store}, ${money(x.total)} DH`} onPress={() => setSel(x.store)} style={[st.storeBtn, on && st.storeBtnOn]}>
-                          <Text style={[st.storeName, on && st.storeOn]} numberOfLines={1}>{x.store}{x.covered < plan.todo ? ` · ${x.covered}/${plan.todo}` : ''}</Text>
+                          <Text style={[st.storeName, on && st.storeOn]}>{x.store}{x.covered < plan.todo ? ` · ${x.covered}/${plan.todo}` : ''}</Text>
                           <Text style={[st.storeTotal, on && st.storeOn]} numberOfLines={1} adjustsFontSizeToFit>{moneyShort(x.total)}</Text>
                         </Pressable>
                       );
@@ -166,15 +166,15 @@ const st = sheet(() => ({
   heroUnit: { ...text('title'), color: colors.onHeroMuted },
   heroLine: { ...text('bodySm'), color: colors.onHero },
   heroSmall: { ...text('caption'), color: colors.onHeroMuted, marginTop: space.sm },
-  storeBtns: { flexDirection: 'row', gap: space.sm, marginTop: space.md },
-  storeBtn: { flex: 1, minHeight: size.touch + 8, borderRadius: radius.md, backgroundColor: colors.heroRaised, paddingHorizontal: space.md, paddingVertical: space.sm, justifyContent: 'center' },
+  storeBtns: { gap: space.sm, marginTop: space.md },
+  storeBtn: { minHeight: size.touch, borderRadius: radius.md, backgroundColor: colors.heroRaised, paddingHorizontal: space.md, paddingVertical: space.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md },
   storeBtnOn: { backgroundColor: colors.onHero },
-  storeName: { ...text('labelSm'), color: colors.onHeroMuted },
+  storeName: { ...text('label'), color: colors.onHeroMuted, flex: 1 },
   storeTotal: { ...text('priceRow'), color: colors.onHero },
   storeOn: { color: colors.hero },
   line: { flexDirection: 'row', alignItems: 'center', paddingRight: space.xs },
   hair: { position: 'absolute', top: 0, left: space.lg + 28 + space.md, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: colors.line },
-  lineMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: size.row, paddingLeft: space.lg, paddingRight: space.sm },
+  lineMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: size.row, paddingVertical: space.md, paddingLeft: space.lg, paddingRight: space.sm },
   box: { width: 28, height: 28, borderRadius: radius.sm, borderWidth: 2, borderColor: colors.outline, alignItems: 'center', justifyContent: 'center' },
   boxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
   struck: { textDecorationLine: 'line-through', color: colors.muted },
