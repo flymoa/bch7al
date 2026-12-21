@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { pilotReady } from "./pilot";
 import { handleSecureScan } from "./scan-handler";
-import { QuotaPolicy, quotaUserKey, isUnlimitedPilot, type QuotaEnv } from "./quota";
+import { QuotaPolicy, quotaUserKey, isUnlimitedPilot, publicScanningEnabled, type QuotaEnv } from "./quota";
 
 interface Env extends QuotaEnv {
   PILOT_ENABLED?: string;
@@ -13,7 +13,7 @@ interface Env extends QuotaEnv {
   SCAN_QUOTA: DurableObjectNamespace<ScanQuota>;
 }
 // Every future scan must use exactly this single object. Never shard by UID.
-// Only the explicitly allowlisted pilot can be activated. Public release requires a separate review.
+// The owner is always explicitly configured; multi-installation access is opt-in.
 const QUOTA_OBJECT_NAME = "global-v1";
 const CLEANUP_INTERVAL = 24 * 60 * 60 * 1000;
 export class ScanQuota extends DurableObject<Env> {
@@ -31,7 +31,7 @@ export class ScanQuota extends DurableObject<Env> {
   }
   // Internal RPC only: UID comes from the verified Firebase authorization gate.
   async beginScan(uid: string, requestId: string) {
-    const result = this.policy.begin(await quotaUserKey(uid), requestId, isUnlimitedPilot(this.env, uid));
+    const result = this.policy.begin(await quotaUserKey(uid), requestId, isUnlimitedPilot(this.env, uid), publicScanningEnabled(this.env));
     if (result.allowed && await this.ctx.storage.getAlarm() === null) {
       await this.ctx.storage.setAlarm(Date.now() + CLEANUP_INTERVAL);
     }
@@ -57,7 +57,7 @@ export default {
     const path = new URL(request.url).pathname;
     if (request.method === "GET" && path === "/health")
       return Response.json({ status: "ok", scanning: pilotReady(env) }, { headers: { "Cache-Control": "no-store" } });
-    // Default configuration is closed; only an explicitly configured, bounded pilot is admitted.
+    // Default configuration is closed; an explicitly configured pilot or opt-in multi-installation mode is required.
     if (path === "/scan") {
       if (!pilotReady(env)) return Response.json({ error: "scanner_disabled" }, { status: 503, headers: { "Cache-Control": "no-store" } });
       return handleSecureScan(request, env, () => env.SCAN_QUOTA.getByName(QUOTA_OBJECT_NAME));
