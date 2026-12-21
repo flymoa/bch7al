@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { QuotaPolicy, quotaUserKey, MODELS, LEASE_MS, CALL_BUDGET_MS, MAX_ATTEMPTS, CALL_START_GRACE_MS, providerDay, type QuotaEnv, type QuotaDb } from '../src/quota.ts';
+import { QuotaPolicy, quotaUserKey, isUnlimitedPilot, MODELS, LEASE_MS, CALL_BUDGET_MS, MAX_ATTEMPTS, CALL_START_GRACE_MS, providerDay, type QuotaEnv, type QuotaDb } from '../src/quota.ts';
 
 const base: QuotaEnv = {
   SCAN_ENABLED: 'true', GLOBAL_DAILY_LIMIT: '1000', GLOBAL_MONTHLY_LIMIT: '10000',
@@ -175,3 +175,46 @@ assert.equal(providerDay(Date.parse('2026-12-10T08:00:00Z')),'2026-12-10');
 assert.equal(providerDay(Date.parse('2026-07-10T06:59:59Z')),'2026-07-09');
 assert.equal(providerDay(Date.parse('2026-07-10T07:00:00Z')),'2026-07-10');
 console.log('Quota policy passed: SQLite transactions, quotas, leases, retries, rollback, reset, cleanup and fail-closed configuration.');
+
+// The server decides exemption from trusted config, not a client flag.
+{
+  const env = { ...base, PILOT_ENABLED: 'true', PILOT_UID: 'user-a', PILOT_OWNER_UNLIMITED: 'true' };
+  assert.equal(isUnlimitedPilot(env, 'user-a'), true);
+  assert.equal(isUnlimitedPilot(env, 'user-b'), false);
+  assert.equal(isUnlimitedPilot({...env, PILOT_OWNER_UNLIMITED:'false'}, 'user-a'), false);
+  assert.equal(isUnlimitedPilot({...env, PILOT_UID:''}, 'user-a'), false);
+  assert.equal(isUnlimitedPilot({...env, PILOT_ENABLED:'false'}, 'user-a'), false);
+  const f=fixture({GLOBAL_DAILY_LIMIT:'5',GLOBAL_MONTHLY_LIMIT:'20'});
+  for (let n=0;n<21;n++) {
+    const requestId=id();
+    const b=f.p.begin(user,requestId,true);
+    assert.ok(b.allowed);
+    assert.deepEqual(f.p.begin(user,requestId,true),denied('duplicate'));
+    const r=f.p.reserveAttempt(user,requestId,b.lease,1,MODELS[0],100,true);
+    assert.ok(r.allowed);
+    assert.equal(r.dailyRemaining,null);
+    assert.equal(r.monthlyRemaining,null);
+    assert.equal(f.p.settleAttempt(user,requestId,b.lease,1),true);
+    assert.equal(f.p.finish(user,requestId,b.lease),true);
+  }
+  assert.deepEqual(f.p.begin(user,id()),denied('user_daily'));
+  assert.deepEqual(f.p.begin(other,id()),denied('global_daily'));
+  f.advance(86400000);
+  assert.deepEqual(f.p.begin(other,id()),denied('global_monthly'));
+}
+{
+  const f=fixture({GLOBAL_ADMISSIONS_PER_MINUTE:'1',GLOBAL_CONCURRENT_LIMIT:'1',
+    PROVIDER_LIMITS_JSON:JSON.stringify(Object.fromEntries(MODELS.map(m=>[m,{rpm:1,rpd:1,tpm:100}])))});
+  const req=id(); const b=f.p.begin(user,req,true); assert.ok(b.allowed);
+  assert.deepEqual(f.p.begin(user,id(),true),denied('busy'));
+  assert.deepEqual(f.p.reserveAttempt(user,req,b.lease,1,MODELS[0],101,true),denied('provider_tpm'));
+  assert.ok(f.p.reserveAttempt(user,req,b.lease,1,MODELS[0],100,true).allowed);
+  assert.ok(f.p.settleAttempt(user,req,b.lease,1));
+  assert.deepEqual(f.p.reserveAttempt(user,req,b.lease,2,MODELS[0],100,true),denied('provider_rpm'));
+  assert.ok(f.p.finish(user,req,b.lease));
+  assert.deepEqual(f.p.begin(user,id(),true),denied('admission_rate'));
+  f.advance(60000);
+  const next=id(); const nb=f.p.begin(user,next,true); assert.ok(nb.allowed);
+  assert.deepEqual(f.p.reserveAttempt(user,next,nb.lease,1,MODELS[0],100,true),denied('provider_rpd'));
+}
+console.log('Owner-only exemption: logical caps waived, provider and anti-abuse limits preserved.');
