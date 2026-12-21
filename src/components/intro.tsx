@@ -1,11 +1,8 @@
-// Opening animation (v4 « Majorelle Nuit »). The phone launch screen is plain night ink with NO logo (splash-blank.png), the same plain
-// night ink, so the hand-over is seamless. Icon done in 460 ms, never held:
-// 0–280 ms the white bubble pops (0.72 → 1, slight overshoot), 160–460 ms the 7 draws
-// itself in Majorelle, then — as soon as the app is ready — a 200 ms exit: the bubble
-// grows a touch while everything fades onto Accueil.
+// Majorelle Nuit splash. Keep the original brand animation unless the system requests reduced motion.
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
+import { useMotionPreference } from '@/components/motion';
 import { BUBBLE, SEVEN, SEVEN_LENGTH } from '@/components/brand';
 import { fonts, motion, spring } from '@/theme';
 import { brand, space } from '@/tokens';
@@ -19,34 +16,37 @@ export function Intro({ ready, onDone }: { ready: boolean; onDone: () => void })
   const out = useRef(new Animated.Value(0)).current;
   const [played, setPlayed] = useState(false);
   const m = motion.splash;
+  const reduce = useMotionPreference();
 
   useEffect(() => {
-    let cancelled = false;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .catch(() => false)
-      .then((reduce) => {
-        if (cancelled) return;
-        if (reduce) { pop.setValue(1); draw.setValue(1); word.setValue(1); setPlayed(true); return; }
-        Animated.parallel([
-          Animated.spring(pop, { toValue: 1, useNativeDriver: true, ...spring({ ratio: 0.7, stiffness: 700 }) }),
-          Animated.sequence([
-            Animated.delay(m.sevenStartMs),
-            Animated.timing(draw, { toValue: 1, duration: m.sevenMs, easing: Easing.inOut(Easing.cubic), useNativeDriver: false }),
-          ]),
-          Animated.sequence([
-            Animated.delay(m.wordStartMs),
-            Animated.timing(word, { toValue: 1, duration: m.wordMs, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-            Animated.delay(m.holdMs), // time to read the slogan
-          ]),
-        ]).start(() => !cancelled && setPlayed(true));
-      });
-    return () => { cancelled = true; };
-  }, [pop, draw, word, m.sevenStartMs, m.sevenMs, m.wordStartMs, m.wordMs, m.holdMs]);
+    if (played || reduce === null) return;
+    if (reduce) {
+      pop.setValue(1); draw.setValue(1); word.setValue(1); setPlayed(true);
+      return;
+    }
+    const animation = Animated.parallel([
+      Animated.spring(pop, { toValue: 1, useNativeDriver: true, ...spring({ ratio: 0.7, stiffness: 700 }) }),
+      Animated.sequence([
+        Animated.delay(m.sevenStartMs),
+        Animated.timing(draw, { toValue: 1, duration: m.sevenMs, easing: Easing.inOut(Easing.cubic), useNativeDriver: false }),
+      ]),
+      Animated.sequence([
+        Animated.delay(m.wordStartMs),
+        Animated.timing(word, { toValue: 1, duration: m.wordMs, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+        Animated.delay(m.holdMs),
+      ]),
+    ]);
+    animation.start(({ finished }) => { if (finished) setPlayed(true); });
+    return () => animation.stop();
+  }, [played, reduce, pop, draw, word, m.sevenStartMs, m.sevenMs, m.wordStartMs, m.wordMs, m.holdMs]);
 
   useEffect(() => {
     if (!played || !ready) return;
-    Animated.timing(out, { toValue: 1, duration: m.exitMs, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(onDone);
-  }, [played, ready, out, onDone, m.exitMs]);
+    if (reduce !== false) { onDone(); return; }
+    const animation = Animated.timing(out, { toValue: 1, duration: m.exitMs, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    animation.start(({ finished }) => { if (finished) onDone(); });
+    return () => animation.stop();
+  }, [played, ready, reduce, out, onDone, m.exitMs]);
 
   const dash = draw.interpolate({ inputRange: [0, 1], outputRange: [SEVEN_LENGTH, 0] });
   return (
