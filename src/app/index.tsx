@@ -140,6 +140,7 @@ export default function Home() {
                   label={`${trip.store}, ${longDate(trip.date)}, ${money(trip.total)} dirhams`}
                   onPress={() => router.push(`/trip/${trip.id}`)}
                   leading={<Tile kind="store" text={trip.store} />}
+                  multiline
                   title={trip.store}
                   meta={`${longDate(trip.date)} · ${plural(trip.n, 'article', 'articles')}`}
                   price={money(trip.total)}
@@ -161,6 +162,7 @@ export default function Home() {
                   label={m.name}
                   onPress={() => router.push(`/product/${m.id}`)}
                   leading={<Tile text={m.name} />}
+                  multiline
                   title={m.name}
                   meta={`avant ${money(m.before)} DH`}
                   price={money(m.now)}
