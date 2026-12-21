@@ -105,6 +105,7 @@ export default function TripDetail() {
                 label={`Voir ${it.name}`}
                 onPress={() => router.push(`/product/${it.product_id}`)}
                 leading={<Tile text={it.name} />}
+                multiline
                 title={it.name}
                 meta={`${qtyLabel(it.qty, it.unit)} × ${money(it.unit_price)}${perUnit(it.unit)}${it.promo ? ' · promo' : ''}`}
                 price={money(it.qty * it.unit_price)}
