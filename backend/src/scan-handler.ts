@@ -1,7 +1,7 @@
 import { authenticateFirebaseRequest, type FirebaseConfig } from './firebase-auth';
 import { callGemini, createGeminiState, GEMINI_MODELS, GeminiError, geminiRead, ScanGateError, type GeminiState } from './gemini';
 import { pilotUid } from "./pilot";
-import type { AttemptResult, BeginResult } from './quota';
+import { publicScanningEnabled, type AttemptResult, type BeginResult } from './quota';
 
 type Verify = typeof authenticateFirebaseRequest;
 export interface ScanQuotaRpc {
@@ -13,6 +13,8 @@ export interface ScanQuotaRpc {
 export interface ScanConfig extends FirebaseConfig {
   SCAN_ENABLED: string;
   PILOT_UID?: string;
+  PILOT_ENABLED?: string;
+  PUBLIC_SCANNING_ENABLED?: string;
   GEMINI_API_KEY?: string;
   GEMINI_INPUT_TOKEN_UPPER_BOUND?: string;
 }
@@ -126,7 +128,7 @@ export function createScanHandler(verify: Verify = authenticateFirebaseRequest, 
         console.warn('[scan authorization]', auth.error, auth.status);
         return failure(auth.error, auth.status);
       }
-      if (auth.uid !== env.PILOT_UID) {
+      if (auth.uid !== env.PILOT_UID && !publicScanningEnabled(env)) {
         console.warn('[scan authorization]', 'pilot_uid_mismatch', 403);
         return failure("unauthorized", 403);
       }
