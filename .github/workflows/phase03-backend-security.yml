@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   backend-security:
-    if: github.head_ref == 'phase-0/secure-scan-backend' && github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.head_ref == 'phase-0/secure-scan-backend' || github.head_ref == 'fix/owner-scan-quota') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
