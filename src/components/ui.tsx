@@ -367,7 +367,6 @@ export function StepChart({ points, width, height = 140, usual }: { points: Char
         <Circle key={i} cx={x(i)} cy={y(p.v)} r={i === last ? 4.5 : 3} fill={p.promo ? colors.bg : pc.chartAccent} stroke={pc.chartAccent} strokeWidth={p.promo ? 1.5 : 0} />
       ))}
       {minI !== last ? <Circle cx={x(minI)} cy={y(vals[minI])} r={6} fill="none" stroke={pc.chartMin} strokeWidth={1.5} /> : null}
- : null}
     </Svg>
   );
 }
