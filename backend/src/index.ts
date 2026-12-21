@@ -39,7 +39,7 @@ export class ScanQuota extends DurableObject<Env> {
   }
   async reserveProviderAttempt(uid: string, requestId: string, lease: string, ordinal: number,
       model: string, inputTokenUpperBound: number) {
-    return this.policy.reserveAttempt(await quotaUserKey(uid), requestId, lease, ordinal, model, inputTokenUpperBound, isUnlimitedPilot(this.env, uid));
+    return this.policy.reserveAttempt(await quotaUserKey(uid), requestId, lease, ordinal, model, inputTokenUpperBound, isUnlimitedPilot(this.env, uid), publicScanningEnabled(this.env));
   }
   async settleProviderAttempt(uid: string, requestId: string, lease: string, ordinal: number) {
     return this.policy.settleAttempt(await quotaUserKey(uid), requestId, lease, ordinal);
