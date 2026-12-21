@@ -107,7 +107,7 @@ export default function Products() {
               return (
                 <View style={[st.cell, index === 0 && st.cellFirst, index === shown.length - 1 && st.cellLast]}>
                   <Row
-                    first
+                    first={index === 0}
                     label={`${p.name}, dernier prix : ${last}, ${details}${previous ? `, ${previous}` : ''}`}
                     onPress={() => router.push(`/product/${p.id}`)}
                     title={<Text style={t.name}>{p.name}</Text>}
@@ -139,7 +139,7 @@ const st = sheet(() => ({
   sorts: { gap: space.sm, paddingHorizontal: size.screen, paddingVertical: space.md },
   priceContext: { paddingHorizontal: size.screen, paddingBottom: space.sm },
   list: { paddingHorizontal: size.screen, paddingBottom: space.section },
-  cell: { backgroundColor: colors.surfaceContainer, overflow: 'hidden', marginBottom: space.xs, borderRadius: radius.card },
+  cell: { backgroundColor: colors.surfaceContainer, overflow: 'hidden' },
   cellFirst: { borderTopLeftRadius: radius.card, borderTopRightRadius: radius.card },
   cellLast: { borderBottomLeftRadius: radius.card, borderBottomRightRadius: radius.card },
   none: { textAlign: 'center', paddingVertical: space.x3 },
