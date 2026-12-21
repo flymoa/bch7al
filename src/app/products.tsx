@@ -70,7 +70,7 @@ export default function Products() {
 
   return (
     <Screen tab="products">
-      <ScreenTitle title="Produits" meta={current && total !== null && !nothingYet ? plural(total, 'produit', 'produits') : undefined} />
+      <ScreenTitle title="Produits" meta={failure ? 'Recherche indisponible' : current && total !== null ? plural(total, 'produit', 'produits') : 'Recherche…'} />
       {nothingYet ? (
         <View style={st.pad}>
           <Empty icon="products" darija="Walou hna" title="Aucun produit pour l'instant" text="Chaque article d'une course arrive ici, avec son prix dans chaque magasin." action={{ label: 'Nouvelle course', icon: 'plus', onPress: () => openNewTrip('manual') }} />
@@ -95,7 +95,7 @@ export default function Products() {
             initialNumToRender={14}
             onEndReachedThreshold={0.6}
             onEndReached={() => { if (current && !pending.current && total !== null && cursor.current < total) void fetchPage(false, epoch.current); }}
-            ListFooterComponent={loading ? <ActivityIndicator color={colors.primary} style={{ padding: space.md }} /> : failure ? <Button kind="outline" label="Réessayer" onPress={() => { void fetchPage(!current, epoch.current); }} /> : current && total !== null && cursor.current < total ? <Button kind="outline" label="Afficher plus" onPress={() => { void fetchPage(false, epoch.current); }} /> : undefined}
+            ListFooterComponent={(loading || (!current && !failure)) ? <ActivityIndicator color={colors.primary} style={{ padding: space.md }} /> : failure ? <Button kind="outline" label="Réessayer" onPress={() => { void fetchPage(!current, epoch.current); }} /> : current && total !== null && cursor.current < total ? <Button kind="outline" label="Afficher plus" onPress={() => { void fetchPage(false, epoch.current); }} /> : undefined}
             ListEmptyComponent={current && !loading ? (
               <Text style={[t.body, st.none]}>{failure ? `Erreur de lecture : ${failure}` : sort === 'moves' && !search ? "Aucun prix n'a monté à ton dernier achat. Mzyan." : `Aucun produit ne correspond à « ${search.trim()} ».`}</Text>
             ) : undefined}
