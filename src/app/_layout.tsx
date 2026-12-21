@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useColorScheme, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Intro } from '@/components/intro';
+import { MotionContext, useSystemMotionPreference } from '@/components/motion';
 import { ToastHost } from '@/components/toast';
 import { getPref, onOpen, setPref as savePref, type Db } from '@/db';
 import { SQLiteProvider } from '@/sqlite';
@@ -32,6 +33,7 @@ export default function RootLayout() {
   const [pref, setPrefState] = useState<ThemePref>('system');
   const dbRef = useRef<Db | null>(null);
 
+  const motionPref = useSystemMotionPreference();
   const system = useColorScheme();
   const scheme: Scheme = pref === 'system' ? (system === 'dark' ? 'dark' : 'light') : pref;
   applyScheme(scheme); // swap the palette before anything below renders
@@ -68,21 +70,23 @@ export default function RootLayout() {
   // can expose the navigator underneath, especially in dark mode. Switch atomically.
   const tab = { animation: 'none' as const };
   return (
-    <ThemeContext.Provider value={theme}>
-      <SafeAreaProvider>
-        <StatusBar style={!introDone || scheme === 'dark' ? 'light' : 'dark'} />
-        <SQLiteProvider databaseName="bch7al.db" onInit={init}>
-          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'slide_from_right' }}>
-            <Stack.Screen name="index" options={tab} />
-            <Stack.Screen name="products" options={tab} />
-            <Stack.Screen name="list" options={tab} />
-            <Stack.Screen name="month" options={tab} />
-            <Stack.Screen name="camera" options={{ animation: 'fade' }} />
-          </Stack>
-          <ToastHost />
-        </SQLiteProvider>
-        {introDone ? null : <Intro ready={dbReady} onDone={finish} />}
-      </SafeAreaProvider>
-    </ThemeContext.Provider>
+    <MotionContext.Provider value={motionPref}>
+      <ThemeContext.Provider value={theme}>
+        <SafeAreaProvider>
+          <StatusBar style={!introDone || scheme === 'dark' ? 'light' : 'dark'} />
+          <SQLiteProvider databaseName="bch7al.db" onInit={init}>
+            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: motionPref !== false ? 'none' : 'slide_from_right' }}>
+              <Stack.Screen name="index" options={tab} />
+              <Stack.Screen name="products" options={tab} />
+              <Stack.Screen name="list" options={tab} />
+              <Stack.Screen name="month" options={tab} />
+              <Stack.Screen name="camera" options={{ animation: motionPref !== false ? 'none' : 'fade' }} />
+            </Stack>
+            <ToastHost />
+          </SQLiteProvider>
+          {introDone ? null : <Intro ready={dbReady} onDone={finish} />}
+        </SafeAreaProvider>
+      </ThemeContext.Provider>
+    </MotionContext.Provider>
   );
 }
