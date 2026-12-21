@@ -1,11 +1,11 @@
 // Produits (tab): the whole price memory, search first. Each row: last price as the
-// hero, the price per kg / L when the pack size is known, a sparkline and the last move.
+// hero, the price per kg / L when the pack size is known, and the last observed move.
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, ScrollView, Text, View } from 'react-native';
 import { Icon } from '@/components/icon';
-import { Button, ChangeChip, Empty, Field, Pill, Row, Screen, ScreenTitle, Sparkline, Tile, openNewTrip, t } from '@/components/ui';
-import { countCatalog, listProducts, recentPrices, type ProductRow } from '@/db';
+import { Button, ChangeChip, Empty, Field, Pill, Row, Screen, ScreenTitle, openNewTrip, t } from '@/components/ui';
+import { countCatalog, listProducts, type ProductRow } from '@/db';
 import { basePrice, money, perUnit as per, plural } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
 import { colors, sheet, useTheme } from '@/theme';
@@ -26,7 +26,6 @@ export default function Products() {
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<Sort>(params.sort === 'moves' ? 'moves' : 'recent');
   const [rows, setRows] = useState<ProductRow[] | null>(null);
-  const [sparks, setSparks] = useState<Record<number, number[]>>({});
   const [failure, setFailure] = useState('');
 
   const PAGE = 60;
@@ -53,8 +52,6 @@ export default function Products() {
       const visible = res.filter(p => !/timbre/i.test(p.name));
       setRows(old => reset ? visible : [...(old ?? []), ...visible.filter(item => !(old ?? []).some(previous => previous.id === item.id))]);
       if (reset) setLoadedQuery({ search, sort });
-      const sp = await recentPrices(db, 8, visible.map(p=>p.id)).catch(() => ({}));
-      if (generation === epoch.current) setSparks(old => reset ? sp : {...old,...sp});
     } catch (e) {
       if (generation === epoch.current) setFailure(String((e as Error).message ?? e));
     } finally {
@@ -85,10 +82,11 @@ export default function Products() {
             <Field accessibilityLabel="Chercher un produit" value={search} onChangeText={setSearch} placeholder="Chercher un produit" autoCorrect={false} returnKeyType="search" style={st.searchField} />
           </View>
           <View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.sorts}>
+            <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={st.sorts}>
               {SORTS.map((x) => <Pill key={x.key} label={x.label} active={sort === x.key} onPress={() => setSort(x.key)} icon={x.key === 'moves' ? 'priceUp' : undefined} />)}
             </ScrollView>
           </View>
+          <Text style={[t.meta, st.priceContext]}>Derniers prix notés · promotions incluses</Text>
           <FlatList
             data={shown}
             keyExtractor={(p) => String(p.id)}
@@ -103,22 +101,24 @@ export default function Products() {
             ) : undefined}
             renderItem={({ item: p, index }) => {
               const base = p.last_price !== null && p.unit !== 'kg' && p.unit !== 'L' ? basePrice(p.last_price, p.unit, p.name) : null;
+              const last = p.last_price === null ? 'Prix inconnu' : `${money(p.last_price)} DH${per(p.unit)}`;
+              const previous = p.prev_price === null ? null : `Précédent : ${money(p.prev_price)} DH${per(p.unit)}`;
+              const details = `${plural(p.n, 'achat', 'achats')}${base ? ` · ${money(base.price)} DH/${base.base}` : ''}`;
               return (
                 <View style={[st.cell, index === 0 && st.cellFirst, index === shown.length - 1 && st.cellLast]}>
                   <Row
                     first={index === 0}
-                    label={`${p.name}, ${money(p.last_price ?? 0)} dirhams`}
+                    label={`${p.name}, dernier prix : ${last}, ${details}${previous ? `, ${previous}` : ''}`}
                     onPress={() => router.push(`/product/${p.id}`)}
-                    leading={<Tile text={p.name} />}
-                    title={p.name}
+                    title={<Text style={t.name}>{p.name}</Text>}
                     meta={
-                      <View style={st.meta}>
-                        <Sparkline values={sparks[p.id] ?? []} width={48} height={16} />
-                        <Text style={t.meta} numberOfLines={1}>{`${plural(p.n, 'achat', 'achats')}${base ? ` · ${money(base.price)} DH/${base.base}` : ''}`}</Text>
+                      <View>
+                        <Text style={t.meta}>{details}</Text>
+                        {previous ? <Text style={t.meta}>{previous}</Text> : null}
                       </View>
                     }
-                    price={money(p.last_price ?? 0)}
-                    unit={`DH${per(p.unit)}`}
+                    price={p.last_price === null ? '—' : money(p.last_price)}
+                    unit={p.last_price === null ? undefined : `DH${per(p.unit)}`}
                     chip={<ChangeChip from={p.prev_price} to={p.last_price} />}
                   />
                 </View>
@@ -137,10 +137,10 @@ const st = sheet(() => ({
   searchIcon: { position: 'absolute', left: space.lg, zIndex: 1 },
   searchField: { paddingLeft: space.x3 + space.xs },
   sorts: { gap: space.sm, paddingHorizontal: size.screen, paddingVertical: space.md },
+  priceContext: { paddingHorizontal: size.screen, paddingBottom: space.sm },
   list: { paddingHorizontal: size.screen, paddingBottom: space.section },
   cell: { backgroundColor: colors.surfaceContainer, overflow: 'hidden' },
   cellFirst: { borderTopLeftRadius: radius.card, borderTopRightRadius: radius.card },
   cellLast: { borderBottomLeftRadius: radius.card, borderBottomRightRadius: radius.card },
   none: { textAlign: 'center', paddingVertical: space.x3 },
-  meta: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
 }));

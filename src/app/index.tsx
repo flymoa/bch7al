@@ -5,7 +5,7 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { Mark } from '@/components/brand';
 import { Icon } from '@/components/icon';
-import { CountUp, FadeIn } from '@/components/motion';
+import { FadeIn } from '@/components/motion';
 import { ChangeChip, Empty, Group, IconButton, Notice, PriceChip, Row, Screen, SectionHeader, Tile, openNewTrip, s as ui, t } from '@/components/ui';
 import { getPref, listCount, listTrips, monthStats, monthSummary, previousMonth, type MonthStats, type TripRow } from '@/db';
 import { addDays, currentMonth, longDate, money, moneyShort, monthLabel, pct, pctChange, plural, todayIso } from '@/format';
@@ -98,7 +98,7 @@ export default function Home() {
                 <Icon name="next" size={size.iconDense} color={colors.onHeroMuted} />
               </View>
               <View style={st.heroRow}>
-                <CountUp style={st.heroTotal} value={stats.total} format={moneyShort} />
+                <Text style={st.heroTotal}>{moneyShort(stats.total)}</Text>
                 <Text style={st.heroUnit}>DH</Text>
               </View>
               <View style={st.heroMeta}>

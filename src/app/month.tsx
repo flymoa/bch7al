@@ -2,7 +2,7 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
-import { CountUp, FadeIn } from '@/components/motion';
+import { FadeIn } from '@/components/motion';
 import { Bars, ChangeChip, Empty, Group, IconButton, PriceChip, Row, Screen, ScreenTitle, SectionHeader, Tile, openNewTrip, s as ui, t } from '@/components/ui';
 import { listMonths, monthRecap, monthStats, weekSpend, type MonthRecap, type MonthStats } from '@/db';
 import { currentMonth, money, moneyShort, monthLabel, pct, pctChange, plural, qtyLabel } from '@/format';
@@ -80,7 +80,7 @@ export default function Month() {
         <FadeIn>
           <View style={st.hero} accessible accessibilityLabel={`${money(stats.total)} dirhams dépensés`}>
             <View style={st.heroRow}>
-              <CountUp style={st.heroTotal} value={stats.total} format={moneyShort} />
+              <Text style={st.heroTotal}>{moneyShort(stats.total)}</Text>
               <Text style={st.heroUnit}>DH</Text>
             </View>
             <View style={st.heroMeta}>
