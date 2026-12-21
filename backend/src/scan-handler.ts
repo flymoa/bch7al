@@ -122,13 +122,22 @@ export function createScanHandler(verify: Verify = authenticateFirebaseRequest, 
     try {
       // Auth first; unauthorized callers never cause body processing or quota writes.
       const auth = await verify(request, env);
-      if (!auth.ok) return failure(auth.error, auth.status);
-      if (auth.uid !== env.PILOT_UID) return failure("unauthorized", 403);
+      if (!auth.ok) {
+        console.warn('[scan authorization]', auth.error, auth.status);
+        return failure(auth.error, auth.status);
+      }
+      if (auth.uid !== env.PILOT_UID) {
+        console.warn('[scan authorization]', 'pilot_uid_mismatch', 403);
+        return failure("unauthorized", 403);
+      }
       const input = await payload(request);
       if (request.signal.aborted) return failure('scan_unavailable', 503);
       const quota = getQuota();
       const begin = await quota.beginScan(auth.uid, input.requestId);
-      if (!begin.allowed) throw quotaError(begin.reason);
+      if (!begin.allowed) {
+        console.info('[scan admission]', begin.reason);
+        throw quotaError(begin.reason);
+      }
       let ordinal = 0;
       const transport: typeof callGemini = async (body, apiKey, ms) => {
         const stop = Date.now() + ms;
