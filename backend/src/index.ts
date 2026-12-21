@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { pilotReady } from "./pilot";
 import { handleSecureScan } from "./scan-handler";
-import { QuotaPolicy, quotaUserKey, type QuotaEnv } from "./quota";
+import { QuotaPolicy, quotaUserKey, isUnlimitedPilot, type QuotaEnv } from "./quota";
 
 interface Env extends QuotaEnv {
   PILOT_ENABLED?: string;
@@ -13,7 +13,7 @@ interface Env extends QuotaEnv {
   SCAN_QUOTA: DurableObjectNamespace<ScanQuota>;
 }
 // Every future scan must use exactly this single object. Never shard by UID.
-// Only the bounded allowlisted pilot can be activated. Public release requires a separate review.
+// Only the explicitly allowlisted pilot can be activated. Public release requires a separate review.
 const QUOTA_OBJECT_NAME = "global-v1";
 const CLEANUP_INTERVAL = 24 * 60 * 60 * 1000;
 export class ScanQuota extends DurableObject<Env> {
@@ -31,7 +31,7 @@ export class ScanQuota extends DurableObject<Env> {
   }
   // Internal RPC only: UID comes from the verified Firebase authorization gate.
   async beginScan(uid: string, requestId: string) {
-    const result = this.policy.begin(await quotaUserKey(uid), requestId);
+    const result = this.policy.begin(await quotaUserKey(uid), requestId, isUnlimitedPilot(this.env, uid));
     if (result.allowed && await this.ctx.storage.getAlarm() === null) {
       await this.ctx.storage.setAlarm(Date.now() + CLEANUP_INTERVAL);
     }
@@ -39,7 +39,7 @@ export class ScanQuota extends DurableObject<Env> {
   }
   async reserveProviderAttempt(uid: string, requestId: string, lease: string, ordinal: number,
       model: string, inputTokenUpperBound: number) {
-    return this.policy.reserveAttempt(await quotaUserKey(uid), requestId, lease, ordinal, model, inputTokenUpperBound);
+    return this.policy.reserveAttempt(await quotaUserKey(uid), requestId, lease, ordinal, model, inputTokenUpperBound, isUnlimitedPilot(this.env, uid));
   }
   async settleProviderAttempt(uid: string, requestId: string, lease: string, ordinal: number) {
     return this.policy.settleAttempt(await quotaUserKey(uid), requestId, lease, ordinal);
