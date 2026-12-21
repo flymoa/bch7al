@@ -94,7 +94,7 @@ export default function Home() {
           <FadeIn>
             <Pressable accessibilityRole="button" accessibilityLabel={`${monthLabel(month)} : ${money(stats.total)} dirhams`} onPress={() => router.replace('/month')} style={({ pressed }) => [st.hero, pressed && ui.pressedSoft]}>
               <View style={st.heroTop}>
-                <Text style={st.heroOver}>{monthLabel(month).replace(/ \d{4}$/, '').toUpperCase()}</Text>
+                <Text style={st.heroOver}>DÉPENSES · {monthLabel(month).toUpperCase()}</Text>
                 <Icon name="next" size={size.iconDense} color={colors.onHeroMuted} />
               </View>
               <View style={st.heroRow}>
@@ -109,11 +109,15 @@ export default function Home() {
               </View>
               {budget ? (
                 <View style={st.budget} accessible accessibilityLabel={`${Math.round((stats.total / budget) * 100)} % du budget`}>
+                  <View style={st.budgetHeading}>
+                    <Text style={st.budgetLabel}>{stats.total > budget ? 'Budget dépassé' : 'Budget restant'}</Text>
+                    <Text style={st.budgetAmount}>{moneyShort(Math.abs(budget - stats.total))} DH</Text>
+                  </View>
                   <View style={st.budgetTrack}>
                     <View style={[st.budgetFill, { width: `${Math.min(100, (stats.total / budget) * 100)}%` }]} />
                   </View>
                   <Text style={st.heroMetaText}>
-                    {stats.total > budget ? `Budget dépassé de ${money(stats.total - budget)} DH` : `Il te reste ${moneyShort(budget - stats.total)} DH sur ${moneyShort(budget)}`}
+                    {stats.total > budget ? `sur un budget de ${moneyShort(budget)} DH` : `sur ${moneyShort(budget)} DH de budget`}
                   </Text>
                 </View>
               ) : null}
@@ -189,7 +193,10 @@ const st = sheet(() => ({
   heroUnit: { ...text('title'), color: colors.onHeroMuted },
   heroMeta: { flexDirection: 'row', alignItems: 'center', gap: space.md, flexWrap: 'wrap' },
   heroMetaText: { ...text('bodySm'), color: colors.onHeroMuted },
-  budget: { gap: space.sm, marginTop: space.sm },
+  budget: { gap: space.sm, marginTop: space.sm, paddingTop: space.md, borderTopWidth: 1, borderTopColor: colors.heroRaised },
+  budgetHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: space.sm },
+  budgetLabel: { ...text('bodySm'), color: colors.onHeroMuted },
+  budgetAmount: { ...text('title'), color: colors.onHero },
   budgetTrack: { height: space.sm, borderRadius: radius.pill, backgroundColor: colors.heroRaised, overflow: 'hidden' },
   budgetFill: { height: space.sm, borderRadius: radius.pill, backgroundColor: colors.onHero },
 }));
