@@ -39,14 +39,9 @@ export default function Settings() {
   const [restoreProgress, setRestoreProgress] = useState<string | null>(null);
   const [budget, setBudget] = useState('');
   const [budgetSaved, setBudgetSaved] = useState('');
-  const [model, setModel] = useState<string | null>(null);
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [hasMergeBackup, setHasMergeBackup] = useState(false);
   const [schema, setSchema] = useState<{ version: number; ok: boolean } | null>(null);
-
-  useEffect(() => {
-    getPref(db, 'geminiModel').then(setModel);
-  }, [db]);
 
   useEffect(() => {
     getPref(db, 'budget').then((v) => {
@@ -166,7 +161,7 @@ export default function Settings() {
             ))}
           </View>
           <Text style={t.body}>
-            Tout est sur ce téléphone, sans compte. Perdre le téléphone, c'est perdre l'historique : sauvegarde régulièrement vers Drive, ton e-mail ou WhatsApp. Le fichier s'ouvre aussi dans Excel.
+            Ton historique est sur ce téléphone. Perdre le téléphone, c'est perdre l'historique : sauvegarde régulièrement vers Drive, ton e-mail ou WhatsApp. Le fichier s'ouvre aussi dans Excel.
           </Text>
           <Text style={st.status}>{lastBackup ? `Dernière sauvegarde : ${longDate(lastBackup)}` : 'Aucune sauvegarde pour le moment'}</Text>
           <Button label="Sauvegarder mes courses" icon="export" onPress={doExport} disabled={busy} />
@@ -184,13 +179,15 @@ export default function Settings() {
             <Field accessibilityLabel="Budget du mois en dirhams" value={budget} onChangeText={setBudget} placeholder="Ex. 2000" keyboardType="decimal-pad" onCard style={st.flex} />
             <Text style={st.mad}>DH</Text>
           </View>
-          <Button label={budget.trim() === budgetSaved ? 'Budget enregistré' : 'Enregistrer le budget'} kind={budget.trim() === budgetSaved ? 'outline' : 'primary'} onPress={saveBudget} disabled={busy} />
+          {budget.trim() === budgetSaved ? (
+            <Text style={st.status} accessibilityLiveRegion="polite">{budgetSaved ? 'Budget enregistré' : 'Aucun budget défini'}</Text>
+          ) : <Button label="Enregistrer le budget" onPress={saveBudget} disabled={busy} />}
         </Section>
 
         <Section icon="scan" title="Lecture des tickets (Gemini)">
           <Text style={t.body}>Lis tes tickets en arabe et en français. Une connexion internet est nécessaire ; aucune clé API à saisir.</Text>
           <Text style={t.meta}>5 scans par jour · 20 par mois. Les photos sont envoyées à Google pour la lecture ; avec la formule gratuite, Google peut les utiliser pour améliorer ses services.</Text>
-          <Text style={st.status}>{secureScanConfigured ? 'Lecture sécurisée configurée' : 'Lecture sécurisée indisponible'}{model ? ` · Dernier modèle : ${model}` : ''}</Text>
+          <Text style={st.status}>{secureScanConfigured ? 'Lecture sécurisée configurée' : 'Lecture sécurisée indisponible'}</Text>
         </Section>
 
         <Section icon={scheme === 'dark' ? 'moon' : 'sun'} title="Apparence">
