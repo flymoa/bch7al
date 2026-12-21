@@ -6,7 +6,7 @@ import { Animated, Modal, Pressable, StyleSheet, Text, TextInput, View, type Sty
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, Line, Path, Pattern, Polyline, Rect, Text as SvgText } from 'react-native-svg';
 import { Icon, type IconName } from '@/components/icon';
-import { usePressScale } from '@/components/motion';
+import { usePressScale, useReducedMotion } from '@/components/motion';
 import { money, pct, pctChange, VERDICT_WORD, type Verdict } from '@/format';
 import { productIcon, storeIcon } from '@/icons';
 import { bubble, colors, floatShadow, fonts, price as pc, sheet, text } from '@/theme';
@@ -57,7 +57,7 @@ export function ScreenTitle({ title, meta, right }: { title: string; meta?: stri
 export function IconButton({ icon, label, onPress, tone = 'plain', disabled }: {
   icon: IconName; label: string; onPress: () => void; tone?: 'plain' | 'surface' | 'primary' | 'hero' | 'danger'; disabled?: boolean;
 }) {
-  const press = usePressScale(0.9);
+  const press = usePressScale();
   const bg = tone === 'surface' ? colors.surfaceContainer : tone === 'primary' ? colors.primary : tone === 'hero' ? colors.heroRaised : 'transparent';
   const fg = tone === 'primary' ? colors.onPrimary : tone === 'hero' ? colors.onHero : tone === 'danger' ? colors.error : colors.ink;
   return (
@@ -71,7 +71,7 @@ export function IconButton({ icon, label, onPress, tone = 'plain', disabled }: {
         onPressIn={press.onPressIn}
         onPressOut={press.onPressOut}
         hitSlop={4}
-        style={[s.iconBtn, { backgroundColor: bg }, disabled && s.disabled]}
+        style={({ pressed }) => [s.iconBtn, { backgroundColor: bg }, disabled && s.disabled, pressed && press.reduce && !disabled && s.pressedSoft]}
       >
         <Icon name={icon} size={size.icon} color={fg} />
       </Pressable>
@@ -84,7 +84,7 @@ type ButtonKind = 'primary' | 'tonal' | 'outline' | 'quiet' | 'danger' | 'onHero
 export function Button({ label, onPress, icon, kind = 'primary', disabled, style, compact }: {
   label: string; onPress: () => void; icon?: IconName; kind?: ButtonKind; disabled?: boolean; style?: StyleProp<ViewStyle>; compact?: boolean;
 }) {
-  const press = usePressScale(0.97);
+  const press = usePressScale();
   const look: Record<ButtonKind, { bg: string; fg: string; border?: string }> = {
     primary: { bg: colors.primary, fg: colors.onPrimary },
     tonal: { bg: colors.primaryContainer, fg: colors.onPrimaryContainer },
@@ -103,10 +103,10 @@ export function Button({ label, onPress, icon, kind = 'primary', disabled, style
         onPress={onPress}
         onPressIn={press.onPressIn}
         onPressOut={press.onPressOut}
-        style={[s.button, compact && s.buttonCompact, { backgroundColor: l.bg }, l.border ? { borderWidth: 1.5, borderColor: l.border } : null, disabled && s.disabled]}
+        style={({ pressed }) => [s.button, compact && s.buttonCompact, { backgroundColor: l.bg }, l.border ? { borderWidth: 1.5, borderColor: l.border } : null, disabled && s.disabled, pressed && press.reduce && !disabled && s.pressedSoft]}
       >
         {icon ? <Icon name={icon} size={compact ? size.iconDense : size.icon} color={l.fg} /> : null}
-        <Text style={[s.buttonText, { color: l.fg }]} numberOfLines={1}>{label}</Text>
+        <Text style={[s.buttonText, { color: l.fg }]}>{label}</Text>
       </Pressable>
     </Animated.View>
   );
@@ -166,12 +166,12 @@ export function Tile({ text: name, kind = 'product', tone = 'container', icon: f
   );
 }
 
-export function SectionHeader({ title, action, onAction }: { title: string; action?: string; onAction?: () => void }) {
+export function SectionHeader({ title, action, onAction, compact }: { title: string; action?: string; onAction?: () => void; compact?: boolean }) {
   return (
-    <View style={s.section}>
-      <Text style={s.overline} accessibilityRole="header">{title.toUpperCase()}</Text>
+    <View style={[s.section, compact && s.sectionCompact]}>
+      <Text style={[s.overline, s.sectionLabel]} accessibilityRole="header">{title.toUpperCase()}</Text>
       {action && onAction ? (
-        <Pressable accessibilityRole="button" onPress={onAction} hitSlop={12} style={s.sectionAction}>
+        <Pressable accessibilityRole="button" onPress={onAction} style={s.sectionAction}>
           <Text style={s.sectionActionText}>{action}</Text>
         </Pressable>
       ) : null}
@@ -241,7 +241,7 @@ export function Pill({ label, active, onPress, disabled, icon }: { label: string
 // ------------------------------------------------------------------ inputs
 
 /** `onCard`: the field sits on a surfaceContainer card, so it takes the plain surface to stay visible. */
-export function Field({ style, big, onCard, ...props }: TextInputProps & { big?: boolean; onCard?: boolean; ref?: Ref<TextInputInstance> }) {
+export function Field({ style, big, onCard, invalid, ...props }: TextInputProps & { big?: boolean; onCard?: boolean; invalid?: boolean; ref?: Ref<TextInputInstance> }) {
   const [focus, setFocus] = useState(false);
   return (
     <TextInput
@@ -249,7 +249,7 @@ export function Field({ style, big, onCard, ...props }: TextInputProps & { big?:
       {...props}
       onFocus={(e) => { setFocus(true); props.onFocus?.(e); }}
       onBlur={(e) => { setFocus(false); props.onBlur?.(e); }}
-      style={[s.field, onCard && s.fieldOnCard, big && s.fieldBig, focus && s.fieldFocus, style]}
+      style={[s.field, onCard && s.fieldOnCard, big && s.fieldBig, style, focus && s.fieldFocus, invalid && s.fieldInvalid]}
     />
   );
 }
@@ -402,9 +402,10 @@ export function ActionSheet({ visible, onClose, title, actions }: {
   visible: boolean; onClose: () => void; title: string; actions: { icon: IconName; label: string; meta: string; onPress: () => void }[];
 }) {
   const insets = useSafeAreaInsets();
+  const reduce = useReducedMotion();
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <Pressable style={s.scrim} onPress={onClose} accessibilityLabel="Fermer" />
+    <Modal visible={visible} transparent animationType={reduce ? 'none' : 'fade'} onRequestClose={onClose} statusBarTranslucent>
+      <Pressable style={s.scrim} onPress={onClose} accessibilityRole="button" accessibilityLabel="Fermer" />
       <View style={[s.sheet, { paddingBottom: space.xxl + insets.bottom }]}>
         <View style={s.grabber} />
         <Text style={s.sheetTitle}>{title}</Text>
@@ -413,6 +414,7 @@ export function ActionSheet({ visible, onClose, title, actions }: {
             key={a.label}
             accessibilityRole="button"
             accessibilityLabel={a.label}
+            accessibilityHint={a.meta}
             onPress={() => { onClose(); a.onPress(); }}
             style={({ pressed }) => [s.sheetRow, pressed && s.pressed]}
           >
@@ -446,7 +448,7 @@ export function openNewTrip(how: 'scan' | 'manual') {
 
 function BottomBar({ active, bottom }: { active: Tab; bottom: number }) {
   const [menu, setMenu] = useState(false);
-  const press = usePressScale(0.9);
+  const press = usePressScale();
   const tab = (it: (typeof TABS)[number]) => {
     const on = active === it.key;
     return (
@@ -469,7 +471,7 @@ function BottomBar({ active, bottom }: { active: Tab; bottom: number }) {
             onPress={() => setMenu(true)}
             onPressIn={press.onPressIn}
             onPressOut={press.onPressOut}
-            style={s.fab}
+            style={({ pressed }) => [s.fab, pressed && press.reduce && s.pressedSoft]}
           >
             <Icon name="plus" size={28} color={colors.onPrimary} weight="bold" />
           </Pressable>
@@ -503,9 +505,9 @@ export const s = sheet(() => ({
   screenTitle: { flexDirection: 'row', alignItems: 'flex-end', gap: space.md, paddingHorizontal: size.screen, paddingTop: space.xxl, paddingBottom: space.lg },
   headline: { ...text('headline'), color: colors.ink },
   iconBtn: { width: size.touch, height: size.touch, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  button: { minHeight: size.button, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm, paddingHorizontal: space.xxl },
-  buttonCompact: { minHeight: size.touch - 4, paddingHorizontal: space.lg },
-  buttonText: { ...text('label'), fontFamily: text('title').fontFamily },
+  button: { minHeight: size.button, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm, paddingHorizontal: space.xxl, paddingVertical: space.sm },
+  buttonCompact: { minHeight: size.touch, paddingHorizontal: space.lg },
+  buttonText: { ...text('label'), fontFamily: text('title').fontFamily, flexShrink: 1, textAlign: 'center' },
   group: { backgroundColor: colors.surfaceContainer, borderRadius: radius.card, overflow: 'hidden' },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: size.row, paddingHorizontal: space.lg, paddingVertical: space.md },
   rowDense: { minHeight: size.rowDense, paddingVertical: space.sm },
@@ -514,21 +516,24 @@ export const s = sheet(() => ({
   rowEnd: { alignItems: 'flex-end', gap: space.xs },
   tile: { width: size.lead, height: size.lead, ...bubble('sm'), backgroundColor: colors.primaryContainer, alignItems: 'center', justifyContent: 'center' },
   section: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: space.section, paddingBottom: space.sm, paddingHorizontal: space.xs },
+  sectionCompact: { paddingTop: space.sm },
+  sectionLabel: { flexShrink: 1 },
   overline: { ...text('overline'), color: colors.muted },
-  sectionAction: { minHeight: size.touch - 8, justifyContent: 'center' },
+  sectionAction: { minHeight: size.touch, minWidth: size.touch, justifyContent: 'center', alignItems: 'center', paddingHorizontal: space.xs },
   sectionActionText: { ...text('label'), color: colors.primary },
   chip: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 26, paddingHorizontal: space.sm, borderRadius: radius.pill, alignSelf: 'flex-start' },
   chipText: { ...text('priceDelta'), fontFamily: text('labelSm').fontFamily },
   chipTextStrong: { ...text('priceDelta') },
   checkChip: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 26, paddingHorizontal: space.sm, borderRadius: radius.pill, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.muted, alignSelf: 'flex-start' },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: size.touch - 8, paddingHorizontal: space.lg, borderRadius: radius.pill, backgroundColor: colors.surfaceContainer },
+  pill: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: size.touch, minWidth: size.touch, paddingHorizontal: space.lg, borderRadius: radius.pill, backgroundColor: colors.surfaceContainer },
   pillOn: { backgroundColor: colors.ink },
   pillText: { ...text('label'), color: colors.ink },
   pillTextOn: { color: colors.bg },
-  field: { minWidth: 0, minHeight: size.input, borderRadius: radius.md, backgroundColor: colors.surfaceContainer, borderWidth: 1.5, borderColor: 'transparent', paddingHorizontal: space.lg, ...text('body'), color: colors.ink },
-  fieldOnCard: { backgroundColor: colors.surface, borderColor: colors.line },
+  field: { minWidth: 0, minHeight: size.input, borderRadius: radius.md, backgroundColor: colors.surfaceContainer, borderWidth: 2, borderColor: colors.outline, paddingHorizontal: space.lg, ...text('body'), color: colors.ink },
+  fieldOnCard: { backgroundColor: colors.surface },
   fieldBig: { minHeight: 64, ...text('display'), fontSize: 30, lineHeight: 38 },
   fieldFocus: { borderColor: colors.primary, backgroundColor: colors.surface },
+  fieldInvalid: { borderColor: colors.error },
   notice: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: size.button, paddingHorizontal: space.lg, paddingVertical: space.md, ...bubble('sm'), backgroundColor: colors.primaryContainer },
   noticeCheck: { backgroundColor: 'transparent', borderWidth: 1.5, borderStyle: 'dashed', borderColor: pc.warnBorder },
   noticeText: { flex: 1, ...text('bodySm'), fontFamily: text('label').fontFamily, color: colors.onPrimaryContainer },

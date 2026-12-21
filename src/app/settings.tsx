@@ -5,7 +5,7 @@ import { File, Paths } from 'expo-file-system';
 import { useFocusEffect } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Alert } from '@/alert';
 import { Mark } from '@/components/brand';
 import { FirebaseSecurityDiagnostic, firebaseDiagnosticEnabled } from '@/components/firebase-security-diagnostic';
@@ -24,7 +24,7 @@ function Section({ icon, title, children }: { icon: IconName; title: string; chi
     <View style={st.card}>
       <View style={st.cardHead}>
         <Icon name={icon} color={colors.primary} />
-        <Text style={st.title}>{title}</Text>
+        <Text style={st.title} accessibilityRole="header">{title}</Text>
       </View>
       {children}
     </View>
@@ -38,31 +38,44 @@ export default function Settings() {
   const [busy, setBusy] = useState(false);
   const [restoreProgress, setRestoreProgress] = useState<string | null>(null);
   const [budget, setBudget] = useState('');
-  const [budgetSaved, setBudgetSaved] = useState('');
+  const [budgetSaved, setBudgetSaved] = useState<string | null>(null);
+  const [budgetError, setBudgetError] = useState('');
+  const [diagnosticOpen, setDiagnosticOpen] = useState(false);
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [hasMergeBackup, setHasMergeBackup] = useState(false);
   const [schema, setSchema] = useState<{ version: number; ok: boolean } | null>(null);
 
-  useEffect(() => {
-    getPref(db, 'budget').then((v) => {
-      const txt = v ? money(Number(v)).replace(',00', '') : '';
-      setBudget(txt);
-      setBudgetSaved(txt);
-    });
-  }, [db]);
+  const readBudget = useCallback(() => getPref(db, 'budget').then((v) => {
+    const txt = v ? money(Number(v)).replace(',00', '') : '';
+    setBudget(txt);
+    setBudgetSaved(txt);
+    setBudgetError('');
+  }).catch(() => {
+    setBudgetSaved(null);
+    setBudgetError("Impossible de charger le budget. Réessaie.");
+  }), [db]);
+  useEffect(() => { void readBudget(); }, [readBudget]);
 
   const saveBudget = async () => {
+    if (busy || budgetSaved === null) return;
     const clean = budget.trim();
-    if (!clean) {
-      await savePref(db, 'budget', '');
-      setBudgetSaved('');
-      return Alert.alert('Budget retiré', "L'accueil n'affiche plus de budget.");
+    const v = clean ? parseNumber(clean) : null;
+    if (v !== null && (!Number.isFinite(v) || v <= 0)) {
+      setBudgetError('Écris un montant positif, par exemple 2000, ou laisse vide.');
+      return;
     }
-    const v = parseNumber(clean);
-    if (!(v > 0)) return Alert.alert('Montant invalide', 'Écris un montant, par exemple 2000.');
-    await savePref(db, 'budget', String(v));
-    setBudget(money(v).replace(',00', ''));
-    setBudgetSaved(money(v).replace(',00', ''));
+    setBusy(true);
+    setBudgetError('');
+    try {
+      await savePref(db, 'budget', v === null ? '' : String(v));
+      const txt = v === null ? '' : money(v).replace(',00', '');
+      setBudget(txt);
+      setBudgetSaved(txt);
+    } catch {
+      setBudgetError("Le budget n'a pas pu être enregistré. Réessaie.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const refresh = useCallback(async () => {
@@ -127,6 +140,7 @@ export default function Settings() {
                 setRestoreProgress('Préparation de la sauvegarde…');
                 const res = await importCsv(db, text, (done, total) => setRestoreProgress(done === total ? 'Vérification finale…' : `Restauration : ${done.toLocaleString('fr-FR')} / ${total.toLocaleString('fr-FR')}`));
                 await refresh();
+                await readBudget();
                 Alert.alert('Sauvegarde restaurée', `${plural(res.trips, 'course', 'courses')} et ${plural(res.items, 'article', 'articles')}.`);
               } catch (e) {
                 Alert.alert('Fichier illisible', `Rien n'a été modifié. ${String((e as Error).message ?? e)}`);
@@ -175,13 +189,14 @@ export default function Settings() {
 
         <Section icon="money" title="Budget du mois">
           <Text style={t.body}>L'accueil montre combien il te reste. Laisse vide pour ne pas suivre de budget.</Text>
-          <View style={st.inline}>
-            <Field accessibilityLabel="Budget du mois en dirhams" value={budget} onChangeText={setBudget} placeholder="Ex. 2000" keyboardType="decimal-pad" onCard style={st.flex} />
-            <Text style={st.mad}>DH</Text>
-          </View>
-          {budget.trim() === budgetSaved ? (
+          <Text style={st.fieldLabel}>Montant mensuel (DH)</Text>
+          <Field accessibilityLabel="Montant mensuel en dirhams" accessibilityHint={budgetError || undefined} value={budget} onChangeText={(value) => { setBudget(value); setBudgetError(''); }} placeholder="Ex. 2000" keyboardType="decimal-pad" editable={!busy && budgetSaved !== null} invalid={!!budgetError && budgetSaved !== null} onCard />
+          {budgetError ? <Text style={st.error} accessibilityLiveRegion="polite">{budgetError}</Text> : null}
+          {budgetSaved === null ? (
+            budgetError ? <Button label="Réessayer" kind="outline" onPress={readBudget} disabled={busy} /> : <Text style={t.meta}>Chargement du budget…</Text>
+          ) : budget.trim() === budgetSaved ? (
             <Text style={st.status} accessibilityLiveRegion="polite">{budgetSaved ? 'Budget enregistré' : 'Aucun budget défini'}</Text>
-          ) : <Button label="Enregistrer le budget" onPress={saveBudget} disabled={busy} />}
+          ) : <Button label={budget.trim() ? 'Enregistrer le budget' : 'Retirer le budget'} onPress={saveBudget} disabled={busy} />}
         </Section>
 
         <Section icon="scan" title="Lecture des tickets (Gemini)">
@@ -200,8 +215,12 @@ export default function Settings() {
         </Section>
 
         {firebaseDiagnosticEnabled ? (
-          <Section icon="scan" title="Diagnostic Firebase (développement)">
-            <FirebaseSecurityDiagnostic />
+          <Section icon="scan" title="Avancé">
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: diagnosticOpen }} onPress={() => setDiagnosticOpen(open => !open)} style={st.diagnostic}>
+              <Text style={st.diagnosticLabel}>{diagnosticOpen ? 'Masquer' : 'Afficher'} le diagnostic Firebase</Text>
+              <Icon name={diagnosticOpen ? 'up' : 'down'} size={size.iconDense} color={colors.primary} />
+            </Pressable>
+            {diagnosticOpen ? <FirebaseSecurityDiagnostic /> : null}
           </Section>
         ) : null}
 
@@ -215,17 +234,18 @@ export default function Settings() {
 }
 
 const st = sheet(() => ({
-  flex: { flex: 1 },
   content: { paddingHorizontal: size.screen, paddingBottom: space.section, gap: space.md },
   card: { backgroundColor: colors.surfaceContainer, borderRadius: radius.card, padding: space.lg, gap: space.md },
   cardHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  title: { ...text('title'), color: colors.ink },
+  title: { ...text('title'), color: colors.ink, flexShrink: 1 },
   counts: { flexDirection: 'row', gap: space.sm },
-  count: { flex: 1, backgroundColor: colors.surface, borderRadius: radius.md, paddingVertical: space.md, alignItems: 'center' },
+  count: { flex: 1, minWidth: 0, paddingVertical: space.sm, alignItems: 'center' },
   countNum: { ...text('headlineSm'), color: colors.ink },
   status: { ...text('bodySm'), fontFamily: text('label').fontFamily, color: colors.ink },
-  inline: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  mad: { ...text('title'), color: colors.muted },
+  fieldLabel: { ...text('label'), color: colors.ink },
+  error: { ...text('bodySm'), color: colors.error },
+  diagnostic: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: size.touch },
+  diagnosticLabel: { ...text('label'), color: colors.primary, flex: 1 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   about: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm, paddingVertical: space.xxl },
 }));

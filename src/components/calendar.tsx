@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Modal, Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useReducedMotion } from '@/components/motion';
 import { IconButton, Button } from '@/components/ui';
 import { addDays, longDate, monthGrid, monthLabel, shiftMonth, todayIso } from '@/format';
 import { bubble, colors, floatShadow, sheet, text } from '@/theme';
@@ -19,13 +20,14 @@ export function DateSheet({ visible, ...props }: Props & { visible: boolean }) {
 
 function Sheet({ value, max = todayIso(), onClose, onPick }: Props) {
   const insets = useSafeAreaInsets();
+  const reduce = useReducedMotion();
   const [month, setMonth] = useState(value.slice(0, 7));
   const today = todayIso();
   const maxMonth = max.slice(0, 7);
   const pick = (iso: string) => { onPick(iso); onClose(); };
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible transparent animationType={reduce ? 'none' : 'fade'} onRequestClose={onClose} statusBarTranslucent>
       <Pressable style={st.scrim} onPress={onClose} accessibilityLabel="Fermer" />
       <View style={[st.sheet, { paddingBottom: space.xxl + insets.bottom }]}>
         <View style={st.grabber} />
