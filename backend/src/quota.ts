@@ -14,6 +14,7 @@ const MINUTE = 60_000;
 export type QuotaEnv = {
   SCAN_ENABLED: string; GLOBAL_DAILY_LIMIT: string; GLOBAL_MONTHLY_LIMIT: string;
   GLOBAL_CONCURRENT_LIMIT: string; GLOBAL_ADMISSIONS_PER_MINUTE: string; PROVIDER_LIMITS_JSON: string;
+  PILOT_ENABLED?: string; PILOT_UID?: string; PILOT_OWNER_UNLIMITED?: string; PUBLIC_SCANNING_ENABLED?: string;
 };
 type Config = { daily: number; monthly: number; concurrent: number; admissions: number; providers: Record<Model, Caps> };
 type SqlArg = string | number | null;
@@ -26,7 +27,7 @@ type Denial = 'disabled' | 'invalid' | 'duplicate' | 'busy' | 'user_daily' | 'us
   'global_daily' | 'global_monthly' | 'admission_rate' | 'lease_expired' | 'attempt_limit' | 'provider_rpm' | 'provider_rpd' | 'provider_tpm' | 'attempt_in_flight';
 type Rejected = { allowed: false; reason: Denial };
 export type BeginResult = Rejected | { allowed: true; lease: string; expiresAt: number };
-export type AttemptResult = Rejected | { allowed: true; dailyRemaining: number; monthlyRemaining: number; attemptNumber: number; permitExpiresAt: number };
+export type AttemptResult = Rejected | { allowed: true; dailyRemaining: number | null; monthlyRemaining: number | null; attemptNumber: number; permitExpiresAt: number };
 const deny = (reason: Denial): Rejected => ({ allowed: false, reason });
 function positive(n: unknown): n is number { return typeof n === 'number' && Number.isSafeInteger(n) && n > 0; }
 function positiveString(s: string): number {
@@ -54,6 +55,18 @@ export async function quotaUserKey(uid: string): Promise<string> {
   if (typeof uid !== 'string' || !uid || uid.length > 128) throw new Error('invalid_uid');
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(uid))),
     b => b.toString(16).padStart(2, '0')).join('');
+}
+// This is evaluated inside the Durable Object using the server-configured UID.
+type ScanAccessConfig = Pick<QuotaEnv, 'SCAN_ENABLED' | 'PILOT_ENABLED' | 'PILOT_UID' | 'PILOT_OWNER_UNLIMITED' | 'PUBLIC_SCANNING_ENABLED'>;
+export function publicScanningEnabled(env: ScanAccessConfig): boolean {
+  return env.SCAN_ENABLED === 'true' && env.PILOT_ENABLED === 'true' &&
+    env.PUBLIC_SCANNING_ENABLED === 'true' && typeof env.PILOT_UID === 'string' &&
+    /^[A-Za-z0-9_-]{1,128}$/.test(env.PILOT_UID);
+}
+export function isUnlimitedPilot(env: ScanAccessConfig, uid: string): boolean {
+  return env.SCAN_ENABLED === 'true' && env.PILOT_ENABLED === 'true' &&
+    env.PILOT_OWNER_UNLIMITED === 'true' && typeof env.PILOT_UID === 'string' &&
+    /^[A-Za-z0-9_-]{1,128}$/.test(env.PILOT_UID) && uid === env.PILOT_UID;
 }
 function utcPeriods(now: number) {
   const d = new Date(now);
@@ -96,9 +109,13 @@ export class QuotaPolicy {
     const read = (scope: string, period: string) => this.count('SELECT count FROM scan_counts WHERE scope=? AND period=?', scope, period);
     return { day, month, ud: read('u:' + uid, day), um: read('u:' + uid, month), gd: read('global', day), gm: read('global', month) };
   }
-  private limit(u: ReturnType<QuotaPolicy['usage']>, c: Config): Rejected | null {
+  private limit(u: ReturnType<QuotaPolicy['usage']>, c: Config, unlimited: boolean, publicMode: boolean): Rejected | null {
+    if (unlimited) return null;
     if (u.ud >= DAILY_SCANS) return deny('user_daily');
     if (u.um >= MONTHLY_SCANS) return deny('user_monthly');
+    // In multi-installation mode, each UID has its own logical allowance.
+    // Shared provider and admission caps always apply, including to the owner.
+    if (publicMode) return null;
     if (u.gd >= c.daily) return deny('global_daily');
     if (u.gm >= c.monthly) return deny('global_monthly');
     return null;
@@ -106,7 +123,7 @@ export class QuotaPolicy {
   private eventCount(kind: string, model: string, now: number) {
     return this.count('SELECT COUNT(*) AS count FROM quota_events WHERE kind=? AND model=? AND at>?', kind, model, now - MINUTE);
   }
-  begin(uid: string, requestId: string): BeginResult {
+  begin(uid: string, requestId: string, unlimited = false, publicMode = false): BeginResult {
     const c = this.settings;
     if (!c) return deny('disabled');
     if (!hash(uid) || !uuid(requestId)) return deny('invalid');
@@ -115,7 +132,7 @@ export class QuotaPolicy {
       const now = this.clock();
       if (this.db.query('SELECT 1 FROM scan_requests WHERE uid=? AND request_id=?', uid, requestId).length) return deny('duplicate');
       if (this.db.query('SELECT 1 FROM scan_requests WHERE uid=? AND finished=0 AND lease_until>? LIMIT 1', uid, now).length) return deny('busy');
-      const limit = this.limit(this.usage(uid, now), c);
+      const limit = this.limit(this.usage(uid, now), c, unlimited, publicMode);
       if (limit) return limit;
       if (this.count('SELECT COUNT(*) AS count FROM scan_requests WHERE finished=0 AND lease_until>?', now) >= c.concurrent) return deny('busy');
       if (this.eventCount('admission', '', now) >= c.admissions) return deny('admission_rate');
@@ -127,7 +144,7 @@ export class QuotaPolicy {
       return { allowed: true, lease, expiresAt };
     });
   }
-  reserveAttempt(uid: string, requestId: string, lease: string, ordinal: number, model: string, inputTokenUpperBound: number): AttemptResult {
+  reserveAttempt(uid: string, requestId: string, lease: string, ordinal: number, model: string, inputTokenUpperBound: number, unlimited = false, publicMode = false): AttemptResult {
     const c = this.settings;
     if (!c) return deny('disabled');
     if (!hash(uid) || !uuid(requestId) || !uuid(lease) || !Number.isSafeInteger(ordinal) ||
@@ -143,7 +160,7 @@ export class QuotaPolicy {
       if (row.attempt_open !== 0) return deny('attempt_in_flight');
       const u = this.usage(uid, now);
       if (row.charged === 0) {
-        const limit = this.limit(u, c);
+        const limit = this.limit(u, c, unlimited, publicMode);
         if (limit) return limit;
       }
       const cap = c.providers[model as Model];
@@ -162,8 +179,8 @@ export class QuotaPolicy {
       this.db.query("INSERT INTO quota_events(kind,model,at,tokens) VALUES ('provider',?,?,?)", model, now, inputTokenUpperBound);
       this.db.query('UPDATE scan_requests SET charged=1, attempts=?, attempt_open=1 WHERE uid=? AND request_id=?', ordinal, uid, requestId.toLowerCase());
       const charge = row.charged === 0 ? 1 : 0;
-      return { allowed: true, dailyRemaining: DAILY_SCANS - u.ud - charge,
-        monthlyRemaining: MONTHLY_SCANS - u.um - charge, attemptNumber: ordinal, permitExpiresAt: now + CALL_START_GRACE_MS };
+      return { allowed: true, dailyRemaining: unlimited ? null : Math.max(0, DAILY_SCANS - u.ud - charge),
+        monthlyRemaining: unlimited ? null : Math.max(0, MONTHLY_SCANS - u.um - charge), attemptNumber: ordinal, permitExpiresAt: now + CALL_START_GRACE_MS };
     });
   }
   settleAttempt(uid: string, requestId: string, lease: string, ordinal: number): boolean {

@@ -1,7 +1,7 @@
 import { authenticateFirebaseRequest, type FirebaseConfig } from './firebase-auth';
 import { callGemini, createGeminiState, GEMINI_MODELS, GeminiError, geminiRead, ScanGateError, type GeminiState } from './gemini';
 import { pilotUid } from "./pilot";
-import type { AttemptResult, BeginResult } from './quota';
+import { publicScanningEnabled, type AttemptResult, type BeginResult } from './quota';
 
 type Verify = typeof authenticateFirebaseRequest;
 export interface ScanQuotaRpc {
@@ -13,6 +13,8 @@ export interface ScanQuotaRpc {
 export interface ScanConfig extends FirebaseConfig {
   SCAN_ENABLED: string;
   PILOT_UID?: string;
+  PILOT_ENABLED?: string;
+  PUBLIC_SCANNING_ENABLED?: string;
   GEMINI_API_KEY?: string;
   GEMINI_INPUT_TOKEN_UPPER_BOUND?: string;
 }
@@ -122,13 +124,22 @@ export function createScanHandler(verify: Verify = authenticateFirebaseRequest, 
     try {
       // Auth first; unauthorized callers never cause body processing or quota writes.
       const auth = await verify(request, env);
-      if (!auth.ok) return failure(auth.error, auth.status);
-      if (auth.uid !== env.PILOT_UID) return failure("unauthorized", 403);
+      if (!auth.ok) {
+        console.warn('[scan authorization]', auth.error, auth.status);
+        return failure(auth.error, auth.status);
+      }
+      if (auth.uid !== env.PILOT_UID && !publicScanningEnabled(env)) {
+        console.warn('[scan authorization]', 'pilot_uid_mismatch', 403);
+        return failure("unauthorized", 403);
+      }
       const input = await payload(request);
       if (request.signal.aborted) return failure('scan_unavailable', 503);
       const quota = getQuota();
       const begin = await quota.beginScan(auth.uid, input.requestId);
-      if (!begin.allowed) throw quotaError(begin.reason);
+      if (!begin.allowed) {
+        console.info('[scan admission]', begin.reason);
+        throw quotaError(begin.reason);
+      }
       let ordinal = 0;
       const transport: typeof callGemini = async (body, apiKey, ms) => {
         const stop = Date.now() + ms;

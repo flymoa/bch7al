@@ -1,4 +1,4 @@
-// Phase 0.6: the only live mode is a single-owner, bounded pilot.
+// Phase 0.6: single-owner pilot or explicit multi-installation mode; provider caps always apply.
 // Missing values, excessive limits, or malformed configuration fail closed.
 import { MODELS, type QuotaEnv } from './quota';
 export type PilotConfig = QuotaEnv & {
@@ -13,6 +13,8 @@ function bounded(value: string | undefined, max: number): boolean {
   return typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) <= max;
 }
 export function pilotReady(env: PilotConfig): boolean {
+  if (env.PUBLIC_SCANNING_ENABLED !== undefined && !['true', 'false'].includes(env.PUBLIC_SCANNING_ENABLED)) return false;
+  if (env.PILOT_OWNER_UNLIMITED !== undefined && !['true', 'false'].includes(env.PILOT_OWNER_UNLIMITED)) return false;
   if (env.PILOT_ENABLED !== 'true' || env.SCAN_ENABLED !== 'true' || !pilotUid(env.PILOT_UID) ||
       !env.GEMINI_API_KEY?.trim() || !bounded(env.GEMINI_INPUT_TOKEN_UPPER_BOUND, 30000) ||
       !bounded(env.GLOBAL_DAILY_LIMIT, 5) || !bounded(env.GLOBAL_MONTHLY_LIMIT, 20) ||
