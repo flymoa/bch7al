@@ -6,7 +6,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text
 import { Icon } from '@/components/icon';
 import { Pop } from '@/components/motion';
 import { showToast } from '@/components/toast';
-import { Button, Empty, Field, Group, IconButton, Screen, ScreenTitle, s as ui, t } from '@/components/ui';
+import { Button, Field, Group, IconButton, Screen, ScreenTitle, s as ui, t } from '@/components/ui';
 import { addListItem, clearListDone, listPlan, listProducts, removeListItem, setListDone, type ListLine, type ListPlan, type ProductRow } from '@/db';
 import { money, moneyShort, plural, productKey } from '@/format';
 import { priceAgeLabel } from '@/pricing';
@@ -70,7 +70,7 @@ export default function ShoppingList() {
               {suggestions.map((p) => (
                 <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={`Ajouter ${p.name}`} onPress={() => add(p.name)} style={({ pressed }) => [st.suggest, pressed && ui.pressed]}>
                   <Icon name="plus" size={size.iconInline} color={colors.onPrimaryContainer} />
-                  <Text style={st.suggestText} numberOfLines={1}>{p.name}</Text>
+                  <Text style={st.suggestText}>{p.name}</Text>
                 </Pressable>
               ))}
             </View>
@@ -113,7 +113,11 @@ export default function ShoppingList() {
           ) : null}
 
           {plan.lines.length === 0 ? (
-            <Empty icon="list" darija="Chno khassk ?" title="Ta liste est vide" text="Écris ce qu'il te faut juste au-dessus. Pour chaque article, tu verras où tu l'as payé le moins cher." />
+            <View style={st.empty}>
+              <Icon name="list" color={colors.primary} />
+              <Text style={t.name}>Chno khassk ?</Text>
+              <Text style={t.body}>Ajoute un article pour retrouver les prix que tu as notés en magasin.</Text>
+            </View>
           ) : (
             <Group>
               {plan.lines.map((l, i) => {
@@ -127,7 +131,7 @@ export default function ShoppingList() {
                     <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: !!l.done }} accessibilityLabel={l.name} onPress={() => toggle(l)} style={({ pressed }) => [st.lineMain, pressed && ui.pressed]}>
                       <View style={[st.box, !!l.done && st.boxOn]}>{l.done ? <Icon name="check" size={size.iconInline} color={colors.onPrimary} weight="bold" /> : null}</View>
                       <View style={ui.flex}>
-                        <Text style={[t.name, !!l.done && st.struck]} numberOfLines={1}>{l.name}</Text>
+                        <Text style={[t.name, !!l.done && st.struck]}>{l.name}</Text>
                         <Text style={[t.meta, !l.done && cheapest && st.best]} numberOfLines={1}>
                           {l.done ? 'pris' : at ? `${at} · ${priceAgeLabel(l.dates[at])}${cheapest ? ' · moins cher noté' : ''}` : 'pas de prix hors promo connu ici'}
                         </Text>
@@ -151,8 +155,9 @@ const st = sheet(() => ({
   content: { paddingHorizontal: size.screen, paddingBottom: space.section, gap: space.md },
   addRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  suggest: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 36, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: colors.primaryContainer, maxWidth: '100%' },
-  suggestText: { ...text('labelSm'), color: colors.onPrimaryContainer },
+  suggest: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: size.touch, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: colors.primaryContainer, maxWidth: '100%' },
+  suggestText: { ...text('labelSm'), color: colors.onPrimaryContainer, flexShrink: 1 },
+  empty: { backgroundColor: colors.surfaceLow, borderRadius: radius.card, padding: space.lg, gap: space.sm },
   hero: { backgroundColor: colors.hero, ...bubble('hero'), padding: space.xxl, gap: space.xs },
   heroOver: { ...text('overline'), color: colors.onHeroMuted },
   heroStore: { ...text('headlineSm'), color: colors.onHero },
