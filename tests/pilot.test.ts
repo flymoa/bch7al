@@ -11,6 +11,9 @@ const env: PilotConfig = {PILOT_ENABLED:'true',SCAN_ENABLED:'true',PILOT_UID:'te
   GLOBAL_DAILY_LIMIT:'5',GLOBAL_MONTHLY_LIMIT:'20',GLOBAL_CONCURRENT_LIMIT:'1',
   GLOBAL_ADMISSIONS_PER_MINUTE:'4',PROVIDER_LIMITS_JSON:JSON.stringify(caps)};
 assert.equal(pilotReady(env),true);
+assert.equal(pilotReady({...env,PILOT_OWNER_UNLIMITED:'true'}),true);
+assert.equal(pilotReady({...env,PILOT_OWNER_UNLIMITED:'false'}),true);
+assert.equal(pilotReady({...env,PILOT_OWNER_UNLIMITED:'unexpected'}),false);
 for(const change of [{PILOT_UID:''},{PILOT_ENABLED:'false'},{SCAN_ENABLED:'false'},{GEMINI_API_KEY:''},
   {GLOBAL_DAILY_LIMIT:'6'},{GLOBAL_MONTHLY_LIMIT:'21'},{GLOBAL_CONCURRENT_LIMIT:'2'},
   {GLOBAL_ADMISSIONS_PER_MINUTE:'5'},{GEMINI_INPUT_TOKEN_UPPER_BOUND:'30001'},
