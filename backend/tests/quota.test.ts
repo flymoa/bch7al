@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { QuotaPolicy, quotaUserKey, isUnlimitedPilot, MODELS, LEASE_MS, CALL_BUDGET_MS, MAX_ATTEMPTS, CALL_START_GRACE_MS, providerDay, type QuotaEnv, type QuotaDb } from '../src/quota.ts';
+import { QuotaPolicy, quotaUserKey, isUnlimitedPilot, publicScanningEnabled, MODELS, LEASE_MS, CALL_BUDGET_MS, MAX_ATTEMPTS, CALL_START_GRACE_MS, providerDay, type QuotaEnv, type QuotaDb } from '../src/quota.ts';
 
 const base: QuotaEnv = {
   SCAN_ENABLED: 'true', GLOBAL_DAILY_LIMIT: '1000', GLOBAL_MONTHLY_LIMIT: '10000',
@@ -218,3 +218,36 @@ console.log('Quota policy passed: SQLite transactions, quotas, leases, retries, 
   assert.deepEqual(f.p.reserveAttempt(user,next,nb.lease,1,MODELS[0],100,true),denied('provider_rpd'));
 }
 console.log('Owner-only exemption: logical caps waived, provider and anti-abuse limits preserved.');
+
+{
+  const env = {...base, PILOT_ENABLED:'true', PILOT_UID:'user-a', PUBLIC_SCANNING_ENABLED:'true', PILOT_OWNER_UNLIMITED:'true'};
+  assert.ok(publicScanningEnabled(env));
+  assert.equal(publicScanningEnabled({...env,PUBLIC_SCANNING_ENABLED:'false'}),false);
+  assert.equal(publicScanningEnabled({...env,PILOT_UID:''}),false);
+  assert.equal(publicScanningEnabled({...env,PILOT_ENABLED:'false'}),false);
+  const f=fixture({GLOBAL_DAILY_LIMIT:'5', GLOBAL_MONTHLY_LIMIT:'20'});
+  const normalScan=(uid:string)=>{
+    const req=id(); const b=f.p.begin(uid,req,false,true); assert.ok(b.allowed);
+    const r=f.p.reserveAttempt(uid,req,b.lease,1,MODELS[0],100,false,true); assert.ok(r.allowed);
+    assert.ok(f.p.settleAttempt(uid,req,b.lease,1)); assert.ok(f.p.finish(uid,req,b.lease));
+    return r;
+  };
+  for(let day=0;day<4;day++) {
+    for(let n=0;n<5;n++) { normalScan(other); normalScan(third); }
+    assert.deepEqual(f.p.begin(other,id(),false,true),denied('user_daily'));
+    assert.deepEqual(f.p.begin(third,id(),false,true),denied('user_daily'));
+    f.advance(86400000);
+  }
+  assert.deepEqual(f.p.begin(other,id(),false,true),denied('user_monthly'));
+  assert.deepEqual(f.p.begin(third,id(),false,true),denied('user_monthly'));
+  for(let n=0;n<21;n++) {
+    const req=id(); const b=f.p.begin(user,req,true,true); assert.ok(b.allowed);
+    const r=f.p.reserveAttempt(user,req,b.lease,1,MODELS[0],100,true,true); assert.ok(r.allowed);
+    assert.equal(r.dailyRemaining,null); assert.ok(f.p.settleAttempt(user,req,b.lease,1)); assert.ok(f.p.finish(user,req,b.lease));
+  }
+  assert.deepEqual(f.p.begin(other,id(),false,false),denied('user_monthly'));
+  assert.deepEqual(f.p.begin(user,id(),false,true),denied('user_daily'));
+  f.jump('2027-01-01T00:00:00Z');
+  assert.equal(normalScan(other).monthlyRemaining,19);
+}
+console.log('Multi-installation quotas: independent 5/day and 20/month, owner exempt, reset verified.');
