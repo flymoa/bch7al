@@ -185,13 +185,15 @@ export default function ProductDetail() {
             {history.length < 2 ? (
               <Text style={t.body}>Ajoute un 2ᵉ achat pour voir l'évolution.</Text>
             ) : (
-              <View accessible accessibilityRole="image" accessibilityLabel={`De ${money(chart[0].unit_price)} à ${money(last.unit_price)} dirhams sur ${chart.length} achats`}>
-                <StepChart width={chartW} points={chart.map((h) => ({ v: h.unit_price, promo: !!h.promo }))} usual={referenceNow.usual} />
+              <View>
+                <View accessible accessibilityRole="image" accessibilityLabel={`Prix de ${money(chart[0].unit_price)} à ${money(last.unit_price)} dirhams, du ${shortDate(chart[0].date)} au ${shortDate(last.date)}, sur ${chart.length} achats`}>
+                  <StepChart width={chartW} points={chart.map((h) => ({ v: h.unit_price, promo: !!h.promo }))} usual={referenceNow.usual} />
+                </View>
                 <View style={st.axis}>
                   <Text style={t.meta}>{shortDate(chart[0].date)}</Text>
-                  <Text style={t.meta}>{referenceNow.usual !== null ? 'bande = ton prix habituel · ◦ = promo' : '◦ = promo'}</Text>
                   <Text style={t.meta}>{shortDate(last.date)}</Text>
                 </View>
+                <Text style={[t.meta, st.chartLegend]}>{referenceNow.usual !== null ? 'Bande : prix de référence · Cercle vide : promo' : 'Cercle vide : promo'}</Text>
               </View>
             )}
             <View style={st.stats}>
@@ -275,7 +277,8 @@ const st = sheet(() => ({
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   block: { backgroundColor: colors.surfaceContainer, borderRadius: radius.card, padding: space.lg, gap: space.md, marginTop: space.lg },
   blockTitle: { ...text('title'), color: colors.ink },
-  axis: { flexDirection: 'row', justifyContent: 'space-between', marginTop: space.xs },
+  axis: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: space.sm, marginTop: space.xs },
+  chartLegend: { marginTop: space.sm },
   stats: { flexDirection: 'row', gap: space.sm },
   stat: { flex: 1, ...bubble('sm'), paddingVertical: space.md, paddingHorizontal: space.md, gap: space.xxs },
   statLabel: { ...text('labelSm') },

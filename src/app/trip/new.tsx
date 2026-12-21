@@ -13,7 +13,7 @@ import { Icon } from '@/components/icon';
 import { DateSheet } from '@/components/calendar';
 import { Pop } from '@/components/motion';
 import { showToast } from '@/components/toast';
-import { Button, CheckChip, Empty, Field, Group, IconButton, Notice, Pill, PriceChip, Screen, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
+import { Button, CheckChip, Field, Group, IconButton, Notice, Pill, PriceChip, Screen, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
 import { addAlias, findProduct, getPref, getTrip, listProducts, listStores, saveTrip, setPref, type ProductRow } from '@/db';
 import { addDays, cleanName, closestName, dh, hasArabicLetters, longDate, money, parseNumber, perUnit, plural, productConflict, productKey, qty as fmtQty, qtyLabel, todayIso, verdict } from '@/format';
 import { readPhoto, scanAvailable, scanReceipt, type Photo, type ScanResult } from '@/scan';
@@ -579,7 +579,9 @@ export default function TripForm() {
             </View>
           ) : null}
           {items.length === 0 ? (
-            <Empty icon="market" title="Ton panier est vide" text="Ajoute ton premier article juste au-dessus, ou scanne le ticket." />
+            <View style={st.emptyBasket}>
+              <Text style={t.body}>Ton panier est vide. Ajoute un article ou scanne un ticket.</Text>
+            </View>
           ) : (
             <Group>
               {[...items].reverse().map((it, k) => {
@@ -688,6 +690,7 @@ export default function TripForm() {
 }
 
 const st = sheet(() => ({
+  emptyBasket: { paddingVertical: space.md, paddingHorizontal: space.lg, backgroundColor: colors.surfaceContainer, borderRadius: radius.card },
   content: { paddingHorizontal: size.screen, paddingBottom: space.section, gap: space.md },
   headActions: { flexDirection: 'row', gap: space.sm },
   stampField: { width: 92, textAlign: 'right' },

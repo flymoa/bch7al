@@ -100,18 +100,22 @@ export default function Month() {
           <View style={st.tiles}>
             {recap.rise ? (
               <Pressable accessibilityRole="button" accessibilityLabel={`Ce qui a monté : ${recap.rise.name}`} onPress={() => router.push(`/product/${recap.rise!.id}`)} style={({ pressed }) => [st.tile, { backgroundColor: pc.upBg }, pressed && ui.pressedSoft]}>
-                <Text style={[st.tileOver, { color: pc.upFg }]}>CE QUI A MONTÉ</Text>
-                <Text style={[st.tileName, { color: pc.upFg }]}>{recap.rise.name}</Text>
+                <View style={st.tileContent}>
+                  <Text style={[st.tileOver, { color: pc.upFg }]}>CE QUI A MONTÉ</Text>
+                  <Text style={[st.tileName, { color: pc.upFg }]}>{recap.rise.name}</Text>
+                  <Text style={[st.tileMeta, { color: pc.upFg }]}>{money(recap.rise.before)} → {money(recap.rise.now)} DH</Text>
+                </View>
                 <Text style={[st.tileNum, { color: pc.upFg }]}>▲ +{pct(recap.rise.change)}</Text>
-                <Text style={[st.tileMeta, { color: pc.upFg }]}>{money(recap.rise.before)} → {money(recap.rise.now)} DH</Text>
               </Pressable>
             ) : null}
             {recap.drop ? (
               <Pressable accessibilityRole="button" accessibilityLabel={`Bonne surprise : ${recap.drop.name}`} onPress={() => router.push(`/product/${recap.drop!.id}`)} style={({ pressed }) => [st.tile, { backgroundColor: pc.downBg }, pressed && ui.pressedSoft]}>
-                <Text style={[st.tileOver, { color: pc.downFg }]}>BONNE SURPRISE</Text>
-                <Text style={[st.tileName, { color: pc.downFg }]}>{recap.drop.name}</Text>
+                <View style={st.tileContent}>
+                  <Text style={[st.tileOver, { color: pc.downFg }]}>BONNE SURPRISE</Text>
+                  <Text style={[st.tileName, { color: pc.downFg }]}>{recap.drop.name}</Text>
+                  <Text style={[st.tileMeta, { color: pc.downFg }]}>{money(recap.drop.before)} → {money(recap.drop.now)} DH</Text>
+                </View>
                 <Text style={[st.tileNum, { color: pc.downFg }]}>▼ −{pct(recap.drop.change)}</Text>
-                <Text style={[st.tileMeta, { color: pc.downFg }]}>{money(recap.drop.before)} → {money(recap.drop.now)} DH</Text>
               </Pressable>
             ) : null}
           </View>
@@ -129,7 +133,7 @@ export default function Month() {
             {stats.moves.length > 0 ? (
               <Group>
                 {stats.moves.slice(0, 4).map((m, k) => (
-                  <Row key={m.id} first={k === 0} label={m.name} onPress={() => router.push(`/product/${m.id}`)} leading={<Tile text={m.name} />} title={m.name} meta={`avant ${money(m.before)} DH`} price={money(m.now)} unit="DH" chip={<ChangeChip from={m.before} to={m.now} />} />
+                  <Row key={m.id} first={k === 0} multiline label={m.name} onPress={() => router.push(`/product/${m.id}`)} leading={<Tile text={m.name} />} title={m.name} meta={`avant ${money(m.before)} DH`} price={money(m.now)} unit="DH" chip={<ChangeChip from={m.before} to={m.now} />} />
                 ))}
               </Group>
             ) : null}
@@ -158,7 +162,7 @@ export default function Month() {
         <SectionHeader compact title="Là où part ton argent" />
         <Group>
           {stats.topProducts.map((p, k) => (
-            <Row key={p.id} first={k === 0} label={p.name} onPress={() => router.push(`/product/${p.id}`)} leading={<Tile text={p.name} />} title={p.name} meta={`${qtyLabel(p.qty, p.unit)}${p.unit === 'kg' || p.unit === 'L' ? '' : ` ${p.unit}${p.qty > 1 ? 's' : ''}`}`} price={money(p.total)} unit="DH" />
+            <Row key={p.id} first={k === 0} multiline label={p.name} onPress={() => router.push(`/product/${p.id}`)} leading={<Tile text={p.name} />} title={p.name} meta={`${qtyLabel(p.qty, p.unit)}${p.unit === 'kg' || p.unit === 'L' ? '' : ` ${p.unit}${p.qty > 1 ? 's' : ''}`}`} price={money(p.total)} unit="DH" />
           ))}
         </Group>
 
@@ -194,10 +198,11 @@ const st = sheet(() => ({
   splitTitle: { ...text('titleSm'), color: colors.onHero },
   splitLine: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   tiles: { gap: space.sm },
-  tile: { ...bubble('lg'), padding: space.lg, gap: space.xs },
+  tile: { ...bubble('lg'), padding: space.md, gap: space.sm, flexDirection: 'row', alignItems: 'center' },
+  tileContent: { flex: 1, minWidth: 0, gap: space.xxs },
   tileOver: { ...text('overline') },
   tileName: { ...text('title') },
-  tileNum: { ...text('headlineSm'), marginTop: space.xs },
+  tileNum: { ...text('title'), flexShrink: 0 },
   tileMeta: { ...text('caption') },
   sub: { paddingHorizontal: space.xs },
   infl: { flexDirection: 'row', alignItems: 'center', gap: space.lg, paddingHorizontal: space.xs },

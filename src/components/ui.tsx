@@ -1,15 +1,15 @@
 // The bch7al? component kit. Every screen is built from these, and these only read
 // tokens (src/tokens.ts) through the theme — no hex values, no stray numbers.
 import { router } from 'expo-router';
-import { useState, type ReactNode, type Ref } from 'react';
-import { Animated, Modal, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type TextStyle, type ViewStyle } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Animated, Easing, Modal, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type TextStyle, type ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle, Defs, Line, Path, Pattern, Polyline, Rect, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, Defs, Line, Path, Pattern, Polyline, Rect } from 'react-native-svg';
 import { Icon, type IconName } from '@/components/icon';
 import { usePressScale, useReducedMotion } from '@/components/motion';
 import { money, pct, pctChange, VERDICT_WORD, type Verdict } from '@/format';
 import { productIcon, storeIcon } from '@/icons';
-import { bubble, colors, floatShadow, fonts, price as pc, sheet, text } from '@/theme';
+import { bubble, colors, floatShadow, price as pc, sheet, text } from '@/theme';
 import { radius, size, space } from '@/tokens';
 
 export type Tab = 'home' | 'products' | 'list' | 'month';
@@ -18,9 +18,17 @@ export type Tab = 'home' | 'products' | 'list' | 'month';
 
 export function Screen({ children, tab, edgeColor }: { children: ReactNode; tab?: Tab; edgeColor?: string }) {
   const insets = useSafeAreaInsets();
+  const reduce = useReducedMotion();
+  const offset = useRef(new Animated.Value(tab && !reduce ? 6 : 0)).current;
+  useEffect(() => {
+    if (!tab || reduce) { offset.setValue(0); return; }
+    const animation = Animated.timing(offset, { toValue: 0, duration: 180, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [offset, reduce, tab]);
   return (
     <SafeAreaView style={[s.screen, edgeColor ? { backgroundColor: edgeColor } : null]} edges={['top', 'left', 'right']}>
-      <View style={s.flex}>{children}</View>
+      <Animated.View style={[s.flex, { transform: [{ translateY: offset }] }]}>{children}</Animated.View>
       {tab ? <BottomBar active={tab} bottom={insets.bottom} /> : <View style={{ height: insets.bottom, backgroundColor: colors.bg }} />}
     </SafeAreaView>
   );
@@ -123,16 +131,16 @@ export function Group({ children, style }: { children: ReactNode; style?: StyleP
  * A 64 dp row: leading tile, name + muted meta, the price on the right as the hero and an
  * optional chip under it. `first` hides the inset hairline.
  */
-export function Row({ label, onPress, leading, title, meta, price, unit, chip, right, first, dense, children }: {
+export function Row({ label, onPress, leading, title, meta, price, unit, chip, right, first, dense, multiline, children }: {
   label?: string; onPress?: () => void; leading?: ReactNode; title?: ReactNode; meta?: ReactNode; price?: string; unit?: string;
-  chip?: ReactNode; right?: ReactNode; first?: boolean; dense?: boolean; children?: ReactNode;
+  chip?: ReactNode; right?: ReactNode; first?: boolean; dense?: boolean; multiline?: boolean; children?: ReactNode;
 }) {
   const body = (
     <>
       {first ? null : <View style={[s.hairline, { left: leading ? space.lg + size.lead + space.md : space.lg }]} />}
       {leading}
       <View style={s.rowText}>
-        {typeof title === 'string' ? <Text style={t.name} numberOfLines={1}>{title}</Text> : title}
+        {typeof title === 'string' ? <Text style={t.name} numberOfLines={multiline ? undefined : 1}>{title}</Text> : title}
         {meta == null ? null : typeof meta === 'string' ? <Text style={t.meta} numberOfLines={1}>{meta}</Text> : meta}
         {children}
       </View>
@@ -350,7 +358,6 @@ export function StepChart({ points, width, height = 140, usual }: { points: Char
   const band = usual ? { y1: y(usual * 1.05), y2: y(usual * 0.95) } : null;
   const last = points.length - 1;
   const minI = vals.indexOf(Math.min(...vals));
-  const maxI = vals.indexOf(Math.max(...vals));
   return (
     <Svg width={width} height={height}>
       {band ? <Rect x={0} y={Math.max(0, band.y1)} width={width} height={Math.max(2, band.y2 - band.y1)} fill={pc.band} /> : null}
@@ -360,18 +367,7 @@ export function StepChart({ points, width, height = 140, usual }: { points: Char
         <Circle key={i} cx={x(i)} cy={y(p.v)} r={i === last ? 4.5 : 3} fill={p.promo ? colors.bg : pc.chartAccent} stroke={pc.chartAccent} strokeWidth={p.promo ? 1.5 : 0} />
       ))}
       {minI !== last ? <Circle cx={x(minI)} cy={y(vals[minI])} r={6} fill="none" stroke={pc.chartMin} strokeWidth={1.5} /> : null}
-      <SvgLabel x={x(last)} y={y(vals[last]) - 8} anchor="end" bold>{money(vals[last])}</SvgLabel>
-      {maxI !== last ? <SvgLabel x={x(maxI)} y={y(vals[maxI]) - 8} anchor={maxI === 0 ? 'start' : 'middle'}>{money(vals[maxI])}</SvgLabel> : null}
-      {minI !== last && minI !== maxI ? <SvgLabel x={x(minI)} y={y(vals[minI]) + 16} anchor={minI === 0 ? 'start' : 'middle'}>{money(vals[minI])}</SvgLabel> : null}
     </Svg>
-  );
-}
-
-function SvgLabel({ x, y, children, anchor, bold }: { x: number; y: number; children: string; anchor: 'start' | 'middle' | 'end'; bold?: boolean }) {
-  return (
-    <SvgText x={x} y={y} fontSize={11} fontFamily={bold ? fonts.textSemi : fonts.text} fill={bold ? colors.ink : colors.muted} textAnchor={anchor}>
-      {children}
-    </SvgText>
   );
 }
 
