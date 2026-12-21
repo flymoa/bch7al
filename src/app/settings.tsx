@@ -161,6 +161,27 @@ export default function Settings() {
     <Screen>
       <TopBar title="Réglages" />
       <ScrollView contentContainerStyle={st.content} keyboardShouldPersistTaps="handled">
+        <Section icon={scheme === 'dark' ? 'moon' : 'sun'} title="Apparence">
+          <View style={st.row}>
+            <Pill label="Automatique" active={pref === 'system'} onPress={() => setPref('system')} />
+            <Pill label="Clair" active={pref === 'light'} onPress={() => setPref('light')} />
+            <Pill label="Sombre" active={pref === 'dark'} onPress={() => setPref('dark')} />
+          </View>
+          <Text style={t.meta}>Automatique suit le réglage de ton téléphone.</Text>
+        </Section>
+
+        <Section icon="money" title="Budget du mois">
+          <Text style={t.body}>L'accueil montre combien il te reste. Laisse vide pour ne pas suivre de budget.</Text>
+          <Text style={st.fieldLabel}>Montant mensuel (DH)</Text>
+          <Field accessibilityLabel="Montant mensuel en dirhams" accessibilityHint={budgetError || undefined} value={budget} onChangeText={(value) => { setBudget(value); setBudgetError(''); }} placeholder="Ex. 2000" keyboardType="decimal-pad" editable={!busy && budgetSaved !== null} invalid={!!budgetError && budgetSaved !== null} onCard />
+          {budgetError ? <Text style={st.error} accessibilityLiveRegion="polite">{budgetError}</Text> : null}
+          {budgetSaved === null ? (
+            budgetError ? <Button label="Réessayer" kind="outline" onPress={readBudget} disabled={busy} /> : <Text style={t.meta}>Chargement du budget…</Text>
+          ) : budget.trim() === budgetSaved ? (
+            <Text style={st.status} accessibilityLiveRegion="polite">{budgetSaved ? 'Budget enregistré' : 'Aucun budget défini'}</Text>
+          ) : <Button label={budget.trim() ? 'Enregistrer le budget' : 'Retirer le budget'} onPress={saveBudget} disabled={busy} />}
+        </Section>
+
         <Section icon="export" title="Mes données">
           <View style={st.counts}>
             {[
@@ -187,31 +208,10 @@ export default function Settings() {
           </> : null}
         </Section>
 
-        <Section icon="money" title="Budget du mois">
-          <Text style={t.body}>L'accueil montre combien il te reste. Laisse vide pour ne pas suivre de budget.</Text>
-          <Text style={st.fieldLabel}>Montant mensuel (DH)</Text>
-          <Field accessibilityLabel="Montant mensuel en dirhams" accessibilityHint={budgetError || undefined} value={budget} onChangeText={(value) => { setBudget(value); setBudgetError(''); }} placeholder="Ex. 2000" keyboardType="decimal-pad" editable={!busy && budgetSaved !== null} invalid={!!budgetError && budgetSaved !== null} onCard />
-          {budgetError ? <Text style={st.error} accessibilityLiveRegion="polite">{budgetError}</Text> : null}
-          {budgetSaved === null ? (
-            budgetError ? <Button label="Réessayer" kind="outline" onPress={readBudget} disabled={busy} /> : <Text style={t.meta}>Chargement du budget…</Text>
-          ) : budget.trim() === budgetSaved ? (
-            <Text style={st.status} accessibilityLiveRegion="polite">{budgetSaved ? 'Budget enregistré' : 'Aucun budget défini'}</Text>
-          ) : <Button label={budget.trim() ? 'Enregistrer le budget' : 'Retirer le budget'} onPress={saveBudget} disabled={busy} />}
-        </Section>
-
         <Section icon="scan" title="Lecture des tickets (Gemini)">
           <Text style={t.body}>Lis tes tickets en arabe et en français. Une connexion internet est nécessaire ; aucune clé API à saisir.</Text>
           <Text style={t.meta}>5 scans par jour · 20 par mois. Les photos sont envoyées à Google pour la lecture ; avec la formule gratuite, Google peut les utiliser pour améliorer ses services.</Text>
           <Text style={st.status}>{secureScanConfigured ? 'Lecture sécurisée configurée' : 'Lecture sécurisée indisponible'}</Text>
-        </Section>
-
-        <Section icon={scheme === 'dark' ? 'moon' : 'sun'} title="Apparence">
-          <View style={st.row}>
-            <Pill label="Automatique" active={pref === 'system'} onPress={() => setPref('system')} />
-            <Pill label="Clair" active={pref === 'light'} onPress={() => setPref('light')} />
-            <Pill label="Sombre" active={pref === 'dark'} onPress={() => setPref('dark')} />
-          </View>
-          <Text style={t.meta}>Automatique suit le réglage de ton téléphone.</Text>
         </Section>
 
         {firebaseDiagnosticEnabled ? (
@@ -235,8 +235,8 @@ export default function Settings() {
 
 const st = sheet(() => ({
   content: { paddingHorizontal: size.screen, paddingBottom: space.section, gap: space.md },
-  card: { backgroundColor: colors.surfaceContainer, borderRadius: radius.card, padding: space.lg, gap: space.md },
-  cardHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  card: { backgroundColor: colors.surfaceContainer, borderRadius: radius.card, padding: space.xl, gap: space.md },
+  cardHead: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingBottom: space.sm, borderBottomWidth: 1, borderBottomColor: colors.line },
   title: { ...text('title'), color: colors.ink, flexShrink: 1 },
   counts: { flexDirection: 'row', gap: space.sm },
   count: { flex: 1, minWidth: 0, paddingVertical: space.sm, alignItems: 'center' },
