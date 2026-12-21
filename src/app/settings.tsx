@@ -45,18 +45,15 @@ export default function Settings() {
   const [hasMergeBackup, setHasMergeBackup] = useState(false);
   const [schema, setSchema] = useState<{ version: number; ok: boolean } | null>(null);
 
-  const readBudget = useCallback(async () => {
-    try {
-      const v = await getPref(db, 'budget');
-      const txt = v ? money(Number(v)).replace(',00', '') : '';
-      setBudget(txt);
-      setBudgetSaved(txt);
-      setBudgetError('');
-    } catch {
-      setBudgetSaved(null);
-      setBudgetError("Impossible de charger le budget. Réessaie.");
-    }
-  }, [db]);
+  const readBudget = useCallback(() => getPref(db, 'budget').then((v) => {
+    const txt = v ? money(Number(v)).replace(',00', '') : '';
+    setBudget(txt);
+    setBudgetSaved(txt);
+    setBudgetError('');
+  }).catch(() => {
+    setBudgetSaved(null);
+    setBudgetError("Impossible de charger le budget. Réessaie.");
+  }), [db]);
   useEffect(() => { void readBudget(); }, [readBudget]);
 
   const saveBudget = async () => {
