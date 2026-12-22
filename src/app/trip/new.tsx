@@ -719,15 +719,17 @@ export default function TripForm() {
       </KeyboardAvoidingView>
       <DateSheet visible={calendarOpen} value={date} onClose={() => setCalendarOpen(false)} onPick={setDate} />
       <Modal visible={stampPrompt && !scanning} transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={() => setStampPrompt(false)}>
-        <View style={st.stampOverlay}>
-          <View style={st.stampDialog} accessibilityViewIsModal>
-            <Image source={require('../../../assets/stamp-illustration.png')} style={st.stampImage} resizeMode="contain" />
-            <Text style={t.name}>تأكد من وجود الطابع</Text>
-            <Text style={t.body}>Vérifie ton ticket : si le droit de timbre est indiqué, ajoute son montant.</Text>
-            <Button label="Iyeh, ajouter le timbre" onPress={() => { setStampPrompt(false); setTimeout(() => { scrollRef.current?.scrollTo({ y: Math.max(0, stampY.current - space.lg), animated: true }); stampRef.current?.focus(); }, 350); }} />
-            <Button label="La, continuer" kind="quiet" onPress={() => setStampPrompt(false)} />
+        <ScrollView style={st.stampOverlay} contentContainerStyle={st.stampOverlayContent}>
+          <View style={st.stampPopup} accessibilityViewIsModal>
+            <Image source={require('../../../assets/stamp-question.png')} style={st.stampImage} resizeMode="contain" accessibilityIgnoresInvertColors />
+            <View style={st.stampDialog}>
+              <Text accessibilityRole="header" style={st.stampTitle}>Un timbre sur ton ticket ?</Text>
+              <Text style={st.stampDescription}>Si un droit de timbre est indiqué, ajoute son montant.</Text>
+              <Button label="Ajouter le timbre" onPress={() => { setStampPrompt(false); setTimeout(() => { scrollRef.current?.scrollTo({ y: Math.max(0, stampY.current - space.lg), animated: true }); stampRef.current?.focus(); }, 350); }} />
+              <Button label="Continuer sans timbre" kind="outline" onPress={() => setStampPrompt(false)} />
+            </View>
           </View>
-        </View>
+        </ScrollView>
       </Modal>
       <ScanProgress visible={scanning && scanStage !== null} stage={scanStage ?? 'preparation'} />
     </Screen>
@@ -749,9 +751,13 @@ const st = sheet(() => ({
   scanCard: { backgroundColor: colors.primaryContainer, ...bubble('lg'), padding: space.lg, gap: space.sm },
   fullScan: { flex: 1, backgroundColor: colors.surfaceContainer, padding: space.xl, gap: space.lg, alignItems: 'center', justifyContent: 'center' },
   fullScanImage: { width: 240, height: 240 },
-  stampOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', padding: space.xl },
-  stampDialog: { backgroundColor: colors.surface, borderRadius: radius.card, padding: space.xl, gap: space.md },
-  stampImage: { width: 150, height: 150, alignSelf: 'center' },
+  stampOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
+  stampOverlayContent: { flexGrow: 1, justifyContent: 'center', padding: space.xl },
+  stampPopup: { width: '100%', maxWidth: 400, alignSelf: 'center' },
+  stampDialog: { backgroundColor: colors.surface, borderRadius: radius.card, padding: space.xl, paddingTop: 88, gap: space.md },
+  stampImage: { width: 220, height: 220, alignSelf: 'center', marginBottom: -76, zIndex: 1 },
+  stampTitle: { ...text('title'), color: colors.ink, textAlign: 'center', fontSize: 24, lineHeight: 30 },
+  stampDescription: { ...text('body'), color: colors.ink, textAlign: 'center' },
   fullScanSteps: { alignSelf: 'stretch', gap: space.md, paddingHorizontal: space.lg },
   scanIllustration: { width: 132, height: 132, alignSelf: 'center' },
   scanHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },

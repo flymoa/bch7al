@@ -4,7 +4,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main, beta-fast-scan]
+    branches: [main, beta-fast-scan, codex/stamp-popup-test]
   workflow_dispatch:
 
 permissions:
@@ -103,7 +103,7 @@ jobs:
           path: bch7al.apk
 
       - name: Publish to the apk branch
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref_name != 'codex/stamp-popup-test'
         env:
           APK_BRANCH: ${{ github.ref_name == 'main' && 'apk' || 'apk-beta' }}
         run: |
