@@ -19,6 +19,7 @@ PRIORITÉ : lis tous les noms d'articles, même en arabe, avant de les traduire.
 - Soufi / El Herri (arabe) : les colonnes, de gauche à droite, sont montant (المجموع), prix unitaire (الثمن), nom (المادة), quantité (العدد). Exemple : 18.00 | 9.00 | شعرية صنية 250 غ | 2 → n "شعرية صنية 250 غ", f "Vermicelles chinois 250 g", q 2, k false, p null, t 18. Rassemble les libellés sur plusieurs lignes.
 - Carrefour / Marjane : retire le code article et son préfixe TVA avant le nom, ex. (4)2303641 CHAMPIGNON DE PARIS → CHAMPIGNON DE PARIS. Garde les chiffres utiles du nom. Le montant est à droite ; la ligne suivante peut préciser 2 x 2,50 ou 0.628 kg x 51.95 MAD/kg. BIM : ignore %20 et l'astérisque du prix.
 - Chaque ligne achetée avec montant positif doit rester un article. Recopie t avec son signe réel ; t négatif SEULEMENT si un signe moins est effectivement imprimé sur le montant de cette ligne. N'invente aucune annulation ni remise. L'application rapproche les annulations exactes elle-même.
+- Les lignes de remise clairement identifiées (remise, réduction, promotion, discount, avantage) avec un montant négatif sont des lignes distinctes : conserve leur libellé et montant négatif dans items. Ne transforme jamais une annulation de produit en remise et ne compte pas deux fois un récapitulatif de remise.
 - Ignore sous-totaux de rayon, TOTAL, TVA, paiement, monnaie rendue et fidélité. total = montant final à payer (TOTAL TTC ou المجموع final), timbre compris s'il figure déjà dans le total. stamp_duty = droit de timbre explicitement imprimé, une seule fois, sinon null. Ne prends ni les espèces données ni le rendu pour le total. Ne déduis pas le timbre d'un écart.
 - article_count = nombre imprimé (sinon null). Ne change pas les noms ni les montants pour le faire correspondre. Si un poids tronqué et le prix/kg sont lisibles, déduis le poids du montant. Garde les autres valeurs telles que lues.
 - Vérifie que tous les articles lisibles ont leur nom d'origine dans n et que f est renseigné si possible. Aucune ligne de produit ne doit être omise parce que sa traduction est incertaine.`;
@@ -97,6 +98,7 @@ export function geminiToReceipt(text: string): ReceiptResult {
   const store = storeText ? knownStore(storeText) ?? storeText : null;
   const grouped = /carrefour|marjane/i.test(store ?? '');
   let stamp: number | null = n(data.stamp_duty);
+  let discount = 0;
   for (const raw of Array.isArray(data.items) ? data.items : []) {
     const rawQty = n(raw?.q ?? raw?.qty) ?? 1;
     const rawPrice = n(raw?.p ?? raw?.unit_price);
@@ -108,6 +110,10 @@ export function geminiToReceipt(text: string): ReceiptResult {
     if (STAMP.test(printed) || STAMP.test(normalized)) {
       const value = line ?? rawPrice;
       if ((stamp === null || stamp <= 0) && value !== null && value > 0) stamp = round(value, 2);
+      continue;
+    }
+    if (line !== null && line < 0 && /\b(remise|r[ée]duction|promotion|discount|avantage)\b/i.test(printed || normalized)) {
+      discount += Math.abs(line);
       continue;
     }
     if (NON_PRODUCT.test(printed) || NON_PRODUCT.test(normalized)) continue;
@@ -153,14 +159,21 @@ export function geminiToReceipt(text: string): ReceiptResult {
   }
   const date = typeof data.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.date) ? data.date : null;
   const count = n(data.article_count);
+  const printedTotal = n(data.total);
+  const discountedTotal = items.reduce((sum, item) => sum + item.qty * item.unitPrice, 0) + (stamp ?? 0) - discount;
+  if (discount > 0 && (printedTotal === null || Math.abs(discountedTotal - printedTotal) > 0.10)) {
+    reviewWarnings.push('Remise à vérifier : le total du ticket ne permet pas de confirmer le montant.');
+    discount = 0;
+  }
   return {
     store,
     date,
     items,
-    total: n(data.total),
+    total: printedTotal,
     expected: count !== null && count > 0 ? Math.round(count) : null,
     rows: items.map((i) => `${i.rawName ?? i.name}  ${i.qty} x ${i.unitPrice.toFixed(2)}`),
     stamp: inferStamp(items, n(data.total), stamp),
+    ...(discount > 0 ? { discount: round(discount, 2) } : {}),
     ...(reviewWarnings.length ? { reviewWarnings } : {}),
   };
 }

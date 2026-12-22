@@ -306,6 +306,21 @@ async function main() {
   assert.equal(await D.findProduct(ndb, 'Nouilles autre marque 250 g'), null);
   assert.equal((await D.counts(ndb)).trips, 3);
 
+  const ddb = adapter();
+  await D.onOpen(ddb);
+  const discounted = await D.saveTrip(ddb, { store: 'BIM', date: '2026-11-08', stamp: 0.25, discount: 5, items: [{ name: 'Lait', unit: 'pièce', qty: 2, unitPrice: 10 }] });
+  assert.equal((await D.getTrip(ddb, discounted))!.trip.total, 15.25);
+  assert.equal((await D.monthSummary(ddb, '2026-11')).total, 15.25);
+  assert.equal((await D.monthStats(ddb, '2026-11')).byStore[0].total, 15.25);
+  assert.equal((await D.weekSpend(ddb, '2026-11'))[1], 15.25);
+  const discountBackup = await D.exportCsv(ddb);
+  const restoredDiscount = adapter();
+  await D.onOpen(restoredDiscount);
+  await D.importCsv(restoredDiscount, discountBackup.csv);
+  const restoredTrip = (await D.listTrips(restoredDiscount))[0];
+  assert.equal(restoredTrip.discount, 5);
+  assert.equal(restoredTrip.total, 15.25);
+  await assert.rejects(D.saveTrip(ddb, { store: 'BIM', date: '2026-11-08', discount: 50, items: [{ name: 'Lait', unit: 'pièce', qty: 1, unitPrice: 10 }] }), /Remise invalide/);
   console.log('All database checks passed.');
 }
 

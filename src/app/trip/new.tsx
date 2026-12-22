@@ -75,6 +75,7 @@ function ScanProgress({ visible, stage }: { visible: boolean; stage: 'preparatio
 
 export default function TripForm() {
   useTheme();
+  const reduceMotion = useReducedMotion();
   const db = useSQLiteContext();
   const params = useLocalSearchParams<{ id?: string; scan?: string }>();
   const editId = params.id ? Number(params.id) : undefined;
@@ -89,8 +90,12 @@ export default function TripForm() {
   const [lookupBusy, setLookupBusy] = useState(false);
   /** Droit de timbre: a tax on cash payments, kept on the trip, never a product. */
   const [stampText, setStampText] = useState('');
+  const [discountText, setDiscountText] = useState('');
+  const [stampPrompt, setStampPrompt] = useState(false);
   const stampValue = parseNumber(stampText);
   const stamp = stampValue > 0 ? Math.round(stampValue * 100) / 100 : 0;
+  const discountValue = parseNumber(discountText);
+  const discount = discountValue > 0 ? Math.round(discountValue * 100) / 100 : 0;
   const stampRef = useRef<TextInputInstance>(null);
   const stampY = useRef(0);
   const [name, setName] = useState('');
@@ -129,6 +134,7 @@ export default function TripForm() {
         setStore(existing.trip.store);
         setDate(existing.trip.date);
         setStampText(existing.trip.stamp ? money(existing.trip.stamp) : '');
+        setDiscountText(existing.trip.discount ? money(existing.trip.discount) : '');
         // Editing: comparing with "last time" would include this very trip, so it is not shown.
         setItems(existing.items.map((it) => ({ id: nextLineId++, name: it.name, unit: it.unit, qty: it.qty, unitPrice: it.unit_price, last: null, known: true, promo: !!it.promo })));
       } else {
@@ -292,7 +298,7 @@ export default function TripForm() {
     } finally { setLookupBusy(false); }
   };
 
-  const total = items.reduce((sum, it) => sum + it.qty * it.unitPrice, 0) + stamp;
+  const total = items.reduce((sum, it) => sum + it.qty * it.unitPrice, 0) + stamp - discount;
 
   /** Fills the basket from a scan result (replacing an earlier scan's lines on retry). */
   const applyScan = async (res: ScanResult) => {
@@ -359,25 +365,17 @@ export default function TripForm() {
     }
     setItems((cur) => [...cur.filter((x) => !x.scanned), ...lines.map((l) => ({ ...l, id: nextLineId++ }))]);
     setStampText(res.stamp ? money(res.stamp) : '');
+    setDiscountText(res.discount ? money(res.discount) : '');
     // Not read on the ticket: never guessed, the user is asked.
     if (!res.stamp && res.items.length > 0) {
-      Alert.alert('T2ked wach droit de timbre kayn ?', undefined, [
-        { text: 'La', style: 'cancel', onPress: () => showToast('Wakha') },
-        {
-          text: 'Iyeh',
-          onPress: () => {
-            scrollRef.current?.scrollTo({ y: Math.max(0, stampY.current - space.lg), animated: true });
-            setTimeout(() => stampRef.current?.focus(), 300);
-          },
-        },
-      ]);
+      setStampPrompt(true);
     }
     const products_ = res.items;
     const units = products_.reduce((n, i) => n + (i.unit === 'pièce' && Number.isInteger(i.qty) ? i.qty : 1), 0);
     setScan({
       count: products_.length,
       total: res.total,
-      lines: res.items.reduce((a, i) => a + i.qty * i.unitPrice, 0) + (res.stamp ?? 0),
+      lines: res.items.reduce((a, i) => a + i.qty * i.unitPrice, 0) + (res.stamp ?? 0) - (res.discount ?? 0),
       missing: res.expected !== null && res.expected > units ? res.expected - units : 0,
       unnamed: res.items.filter((i) => i.unnamed).length,
       warning: res.warning,
@@ -425,11 +423,12 @@ export default function TripForm() {
     if (items.length === 0) return setError('Ajoute au moins un article.');
     if (items.some((it) => it.unnamed)) return setError('Écris le nom des articles marqués « Nom à écrire » (bouton Modifier).');
     if (stampText.trim() && !(stampValue >= 0)) return setError('Le droit de timbre doit être un montant, ex. 0,25.');
+    if ((discountText.trim() && !(discountValue >= 0)) || total < 0) return setError('Vérifie le montant de la remise.');
     if (productKey(name) || price.trim()) return setError("Un article est en cours de saisie. Touche + pour l'ajouter, ou efface-le.");
     setSaving(true);
     try {
       await setPref(db, 'lastStore', cleanName(store));
-      await saveTrip(db, { id: editId, store, date, stamp, items: items.map((it) => ({ name: it.name, unit: it.unit, qty: it.qty, unitPrice: it.unitPrice, promo: it.promo, normalizeFrom: it.normalizeFrom, confirmedReceiptAlias: it.confirmedReceiptAlias })) });
+      await saveTrip(db, { id: editId, store, date, stamp, discount, items: items.map((it) => ({ name: it.name, unit: it.unit, qty: it.qty, unitPrice: it.unitPrice, promo: it.promo, normalizeFrom: it.normalizeFrom, confirmedReceiptAlias: it.confirmedReceiptAlias })) });
       for (const it of items) {
         if (!it.raw || it.normalizeFrom) continue; // the transactional rename already preserves the original alias
         // Remembering a spelling is a bonus: the trip is already saved if this fails.
@@ -704,6 +703,10 @@ export default function TripForm() {
             />
             {stampText ? <IconButton icon="delete" label="Retirer le droit de timbre (payé par carte)" tone="danger" onPress={() => setStampText('')} /> : null}
           </View>
+          <View style={st.stampRow}>
+            <View style={ui.flex}><Text style={t.name}>Remise</Text><Text style={t.meta}>Montant déduit du total</Text></View>
+            <Field accessibilityLabel="Remise en dirhams" value={discountText} onChangeText={(v) => { setDiscountText(v); setError(''); }} placeholder="0,00" keyboardType="decimal-pad" style={st.stampField} />
+          </View>
         </ScrollView>
 
         <View style={st.footer}>
@@ -715,6 +718,17 @@ export default function TripForm() {
         </View>
       </KeyboardAvoidingView>
       <DateSheet visible={calendarOpen} value={date} onClose={() => setCalendarOpen(false)} onPick={setDate} />
+      <Modal visible={stampPrompt && !scanning} transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={() => setStampPrompt(false)}>
+        <View style={st.stampOverlay}>
+          <View style={st.stampDialog} accessibilityViewIsModal>
+            <Image source={require('../../../assets/stamp-illustration.png')} style={st.stampImage} resizeMode="contain" />
+            <Text style={t.name}>تأكد من وجود الطابع</Text>
+            <Text style={t.body}>Vérifie ton ticket : si le droit de timbre est indiqué, ajoute son montant.</Text>
+            <Button label="Iyeh, ajouter le timbre" onPress={() => { setStampPrompt(false); setTimeout(() => { scrollRef.current?.scrollTo({ y: Math.max(0, stampY.current - space.lg), animated: true }); stampRef.current?.focus(); }, 350); }} />
+            <Button label="La, continuer" kind="quiet" onPress={() => setStampPrompt(false)} />
+          </View>
+        </View>
+      </Modal>
       <ScanProgress visible={scanning && scanStage !== null} stage={scanStage ?? 'preparation'} />
     </Screen>
   );
@@ -735,6 +749,9 @@ const st = sheet(() => ({
   scanCard: { backgroundColor: colors.primaryContainer, ...bubble('lg'), padding: space.lg, gap: space.sm },
   fullScan: { flex: 1, backgroundColor: colors.surfaceContainer, padding: space.xl, gap: space.lg, alignItems: 'center', justifyContent: 'center' },
   fullScanImage: { width: 240, height: 240 },
+  stampOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', padding: space.xl },
+  stampDialog: { backgroundColor: colors.surface, borderRadius: radius.card, padding: space.xl, gap: space.md },
+  stampImage: { width: 150, height: 150, alignSelf: 'center' },
   fullScanSteps: { alignSelf: 'stretch', gap: space.md, paddingHorizontal: space.lg },
   scanIllustration: { width: 132, height: 132, alignSelf: 'center' },
   scanHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },

@@ -169,7 +169,7 @@ async function main() {
     INSERT INTO trips VALUES (1, 1, '2026-09-01'); INSERT INTO items VALUES (1, 1, 1, 2, 9.5);
     PRAGMA user_version = 5;`);
   await D.onOpen(ahead);
-  assert.deepEqual(await D.schemaInfo(ahead), { version: 6, ok: true });
+  assert.deepEqual(await D.schemaInfo(ahead), { version: 7, ok: true });
   assert.equal((await D.getTrip(ahead, 1))!.items[0].promo, 0, 'trip opens');
   assert.equal((await D.listProducts(ahead)).length, 1, 'products list works');
   assert.equal(await D.findProduct(ahead, 'Sucre').then((p) => p!.name), 'Sucre', 'scan lookup works');
