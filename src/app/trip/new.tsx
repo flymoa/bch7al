@@ -6,12 +6,12 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { productSearchUrl } from '@/product-search';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ScrollViewInstance, TextInputInstance } from 'react-native';
 import { Alert } from '@/alert';
 import { Icon } from '@/components/icon';
 import { DateSheet } from '@/components/calendar';
-import { Pop } from '@/components/motion';
+import { Pop, useReducedMotion } from '@/components/motion';
 import { showToast } from '@/components/toast';
 import { Button, CheckChip, Field, Group, IconButton, Pill, PriceChip, Screen, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
 import { addAlias, findProduct, getPref, getTrip, listProducts, listStores, saveTrip, setPref, type ProductRow } from '@/db';
@@ -45,6 +45,34 @@ const isMeasured = (unit: string) => unit === 'kg' || unit === 'L';
 const stepFor = (unit: string) => (isMeasured(unit) ? 0.25 : 1);
 const smallUnit = (unit: string) => (unit === 'L' ? 'mL' : 'g');
 
+function ScanProgress({ visible, stage }: { visible: boolean; stage: 'preparation' | 'lecture' | 'verification' }) {
+  const reduce = useReducedMotion();
+  const movement = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!visible || reduce) { movement.stopAnimation(); movement.setValue(0); return; }
+    const animation = Animated.loop(Animated.sequence([
+      Animated.timing(movement, { toValue: 1, duration: 1400, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      Animated.timing(movement, { toValue: 0, duration: 1400, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+    ]));
+    animation.start();
+    return () => { animation.stop(); movement.setValue(0); };
+  }, [visible, reduce, movement]);
+  const steps = ['Préparation de la photo', 'Lecture du ticket', 'Vérification des articles'];
+  const active = stage === 'preparation' ? 0 : stage === 'lecture' ? 1 : 2;
+  return <Modal visible={visible} animationType="fade" onRequestClose={() => {}}>
+    <View style={st.fullScan} accessibilityViewIsModal>
+      <Animated.View style={{ transform: [{ translateY: movement.interpolate({ inputRange: [0, 1], outputRange: [0, -9] }) }] }}>
+        <Image source={require('../../../assets/scan-illustration.png')} style={st.fullScanImage} resizeMode="contain" accessibilityIgnoresInvertColors />
+      </Animated.View>
+      <Text style={t.name}>Lecture de ton ticket</Text>
+      <View accessibilityLiveRegion="polite" style={st.fullScanSteps}>
+        {steps.map((label, index) => <Text key={label} style={[t.body, { color: index === active ? colors.primary : colors.muted }]}>{index < active ? '✓' : index === active ? '●' : '○'}  {label}{index === active ? '…' : ''}</Text>)}
+      </View>
+      <Text style={t.meta}>Cela peut prendre un moment. Tu pourras vérifier les articles ensuite.</Text>
+    </View>
+  </Modal>;
+}
+
 export default function TripForm() {
   useTheme();
   const db = useSQLiteContext();
@@ -76,7 +104,7 @@ export default function TripForm() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
-  const [scanStage, setScanStage] = useState<'preparation' | 'lecture' | 'verification'>('preparation');
+  const [scanStage, setScanStage] = useState<'preparation' | 'lecture' | 'verification' | null>(null);
   const [scan, setScan] = useState<ScanState | null>(null);
   const [scanRows, setScanRows] = useState<string[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -364,7 +392,7 @@ export default function TripForm() {
     setError('');
     setLookup(null);
     setScanning(true);
-    setScanStage('preparation');
+    setScanStage(null);
     try {
       const model = await getPref(db, 'geminiModel');
       const res = source === 'retry' ? (lastPhoto.current ? await readPhoto(lastPhoto.current, model, setScanStage) : null) : await scanReceipt(source, model, setScanStage);
@@ -470,12 +498,6 @@ export default function TripForm() {
               {otherStore ? <Field accessibilityLabel="Nom du magasin" value={store} onChangeText={setStore} placeholder="Nom du magasin" autoFocus returnKeyType="done" onSubmitEditing={() => setSetupOpen(false)} /> : null}
             </View>
           ) : null}
-
-          {scanning ? <View style={st.scanProgress} accessibilityLiveRegion="polite">
-            <Image source={require('../../../assets/scan-illustration.png')} style={st.scanIllustration} resizeMode="contain" accessibilityIgnoresInvertColors />
-            <Text style={t.name}>{scanStage === 'preparation' ? 'Préparation de la photo…' : scanStage === 'lecture' ? 'Lecture du ticket…' : 'Vérification des articles…'}</Text>
-            <Text style={t.body}>La lecture peut prendre un moment. Tu pourras vérifier les articles ensuite.</Text>
-          </View> : null}
 
           {scan && !scanning ? (
             scan.failed ? (
@@ -693,6 +715,7 @@ export default function TripForm() {
         </View>
       </KeyboardAvoidingView>
       <DateSheet visible={calendarOpen} value={date} onClose={() => setCalendarOpen(false)} onPick={setDate} />
+      <ScanProgress visible={scanning && scanStage !== null} stage={scanStage ?? 'preparation'} />
     </Screen>
   );
 }
@@ -710,7 +733,9 @@ const st = sheet(() => ({
   dateHint: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   scanCard: { backgroundColor: colors.primaryContainer, ...bubble('lg'), padding: space.lg, gap: space.sm },
-  scanProgress: { backgroundColor: colors.primaryContainer, ...bubble('lg'), padding: space.lg, gap: space.sm, alignItems: 'center' },
+  fullScan: { flex: 1, backgroundColor: colors.surfaceContainer, padding: space.xl, gap: space.lg, alignItems: 'center', justifyContent: 'center' },
+  fullScanImage: { width: 240, height: 240 },
+  fullScanSteps: { alignSelf: 'stretch', gap: space.md, paddingHorizontal: space.lg },
   scanIllustration: { width: 132, height: 132, alignSelf: 'center' },
   scanHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   scanText: { flex: 1, ...text('title'), color: colors.onPrimaryContainer },
