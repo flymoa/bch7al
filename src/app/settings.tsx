@@ -5,14 +5,15 @@ import { File, Paths } from 'expo-file-system';
 import { useFocusEffect } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Alert } from '@/alert';
 import { Mark } from '@/components/brand';
 import { FirebaseSecurityDiagnostic, firebaseDiagnosticEnabled } from '@/components/firebase-security-diagnostic';
 import { Icon, type IconName } from '@/components/icon';
 import { Button, Field, Pill, Screen, TopBar, t } from '@/components/ui';
 import { counts, exportCsv, getPref, importCsv, schemaInfo, setPref as savePref } from '@/db';
-import { getScanCredits, secureScanConfigured } from '@/security/secure-scan';
+import { getScanCredits } from '@/security/secure-scan';
+import { CreditsError, type CreditsFailure } from '@/security/credits-transport';
 import { mergeCheckpointFile } from '@/merge-backup';
 import { longDate, money, parseNumber, plural, todayIso } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
@@ -31,6 +32,18 @@ function Section({ icon, title, children }: { icon: IconName; title: string; chi
   );
 }
 
+function ScanBalance({ label, value, loading }: { label: string; value: number | null | undefined; loading: boolean }) {
+  const display = value === undefined ? '—' : value === null ? '∞' : String(value);
+  const description = value === undefined ? (loading ? 'chargement' : 'indisponible') : value === null ? 'sans limite personnelle' : `${value} scans restants`;
+  return (
+    <View style={st.balanceCard} accessible accessibilityLabel={`${label} : ${description}`}>
+      <Text style={st.balanceLabel}>{label}</Text>
+      <Text style={st.balanceNumber} adjustsFontSizeToFit numberOfLines={1}>{display}</Text>
+      <Text style={st.balanceCaption}>{value === null ? 'sans limite personnelle' : 'scans restants'}</Text>
+    </View>
+  );
+}
+
 export default function Settings() {
   const { pref, setPref, scheme } = useTheme();
   const db = useSQLiteContext();
@@ -45,6 +58,9 @@ export default function Settings() {
   const [hasMergeBackup, setHasMergeBackup] = useState(false);
   const [schema, setSchema] = useState<{ version: number; ok: boolean } | null>(null);
   const [credits, setCredits] = useState<{ daily: number | null; monthly: number | null } | null>(null);
+  const [creditsError, setCreditsError] = useState<CreditsFailure | null>(null);
+  const [creditsLoading, setCreditsLoading] = useState(true);
+  const [creditsAttempt, setCreditsAttempt] = useState(0);
 
   const readBudget = useCallback(() => getPref(db, 'budget').then((v) => {
     const txt = v ? money(Number(v)).replace(',00', '') : '';
@@ -87,12 +103,18 @@ export default function Settings() {
   }, [db]);
   useFocusEffect(
     useCallback(() => {
+      // Re-run the request when the user asks to retry.
+      void creditsAttempt;
       refresh();
       let active = true;
       setCredits(null);
-      void getScanCredits().then(value => { if (active) setCredits(value); }).catch(() => {});
+      setCreditsError(null);
+      setCreditsLoading(true);
+      void getScanCredits().then(value => { if (active) setCredits(value); })
+        .catch(error => { if (active) setCreditsError(error instanceof CreditsError ? error.reason : 'service'); })
+        .finally(() => { if (active) setCreditsLoading(false); });
       return () => { active = false; };
-    }, [refresh]),
+    }, [refresh, creditsAttempt]),
   );
 
   const doExport = async () => {
@@ -214,13 +236,16 @@ export default function Settings() {
         </Section>
 
         <Section icon="scan" title="Lecture des tickets (Gemini)">
-          <View style={st.creditsRow}>
-            <Image source={require('../../assets/stamp-illustration.png')} style={st.creditsImage} resizeMode="contain" />
-            <View style={st.creditNumbers}>
-              <Text style={st.status}>Tes scans restants</Text>
-              {credits ? <Text style={t.body}>{credits.daily === null ? 'Sans limite personnelle' : `${credits.daily} aujourd’hui · ${credits.monthly} ce mois`}</Text> : <Text style={t.meta}>{secureScanConfigured ? 'Solde indisponible pour le moment' : 'Lecture sécurisée indisponible'}</Text>}
-            </View>
+          <Text style={st.status}>Tes scans restants</Text>
+          <View style={st.balanceRow}>
+            <ScanBalance label="Aujourd’hui" value={credits?.daily} loading={creditsLoading} />
+            <ScanBalance label="Ce mois" value={credits?.monthly} loading={creditsLoading} />
           </View>
+          {creditsLoading ? <Text style={t.meta} accessibilityLiveRegion="polite">Actualisation du solde…</Text> :
+            !credits ? <>
+              <Text style={t.meta} accessibilityLiveRegion="polite">Solde indisponible pour le moment.</Text>
+              {creditsError !== 'configuration' && creditsError !== 'unsupported' ? <Button label="Actualiser" kind="outline" onPress={() => setCreditsAttempt(n => n + 1)} /> : null}
+            </> : null}
           <Text style={t.meta}>Les limites du service restent applicables. Les photos sont envoyées à Google pour la lecture ; avec la formule gratuite, Google peut les utiliser pour améliorer ses services.</Text>
         </Section>
 
@@ -246,9 +271,11 @@ export default function Settings() {
 const st = sheet(() => ({
   content: { paddingHorizontal: size.screen, paddingBottom: space.section, gap: space.md },
   card: { backgroundColor: colors.surfaceContainer, borderRadius: radius.card, padding: space.xl, gap: space.md },
-  creditsRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  creditsImage: { width: 76, height: 76 },
-  creditNumbers: { flex: 1, gap: space.xs },
+  balanceRow: { flexDirection: 'row', gap: space.sm },
+  balanceCard: { flex: 1, minWidth: 0, backgroundColor: colors.primaryContainer, borderRadius: radius.card, padding: space.md, gap: space.xs, alignItems: 'center' },
+  balanceLabel: { ...text('label'), color: colors.onPrimaryContainer, textAlign: 'center' },
+  balanceNumber: { ...text('headlineSm'), color: colors.onPrimaryContainer, textAlign: 'center' },
+  balanceCaption: { ...text('bodySm'), color: colors.onPrimaryContainer, textAlign: 'center' },
   cardHead: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingBottom: space.sm, borderBottomWidth: 1, borderBottomColor: colors.line },
   title: { ...text('title'), color: colors.ink, flexShrink: 1 },
   counts: { flexDirection: 'row', gap: space.sm },
