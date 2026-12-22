@@ -103,6 +103,7 @@ jobs:
           path: bch7al.apk
 
       - name: Publish to the apk branch
+        if: github.event_name == 'push'
         env:
           APK_BRANCH: ${{ github.ref_name == 'main' && 'apk' || 'apk-beta' }}
         run: |

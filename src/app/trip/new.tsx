@@ -6,14 +6,14 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { productSearchUrl } from '@/product-search';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ScrollViewInstance, TextInputInstance } from 'react-native';
 import { Alert } from '@/alert';
 import { Icon } from '@/components/icon';
 import { DateSheet } from '@/components/calendar';
 import { Pop } from '@/components/motion';
 import { showToast } from '@/components/toast';
-import { Button, CheckChip, Field, Group, IconButton, Notice, Pill, PriceChip, Screen, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
+import { Button, CheckChip, Field, Group, IconButton, Pill, PriceChip, Screen, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
 import { addAlias, findProduct, getPref, getTrip, listProducts, listStores, saveTrip, setPref, type ProductRow } from '@/db';
 import { addDays, cleanName, closestName, dh, hasArabicLetters, longDate, money, parseNumber, perUnit, plural, productConflict, productKey, qty as fmtQty, qtyLabel, todayIso, verdict } from '@/format';
 import { readPhoto, scanAvailable, scanReceipt, type Photo, type ScanResult } from '@/scan';
@@ -76,6 +76,7 @@ export default function TripForm() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [scanStage, setScanStage] = useState<'preparation' | 'lecture' | 'verification'>('preparation');
   const [scan, setScan] = useState<ScanState | null>(null);
   const [scanRows, setScanRows] = useState<string[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -363,10 +364,12 @@ export default function TripForm() {
     setError('');
     setLookup(null);
     setScanning(true);
+    setScanStage('preparation');
     try {
       const model = await getPref(db, 'geminiModel');
-      const res = source === 'retry' ? (lastPhoto.current ? await readPhoto(lastPhoto.current, model) : null) : await scanReceipt(source, model);
+      const res = source === 'retry' ? (lastPhoto.current ? await readPhoto(lastPhoto.current, model, setScanStage) : null) : await scanReceipt(source, model, setScanStage);
       if (!res) return;
+      setScanStage('verification');
       if (res.photo) lastPhoto.current = res.photo;
       if (res.model && res.model !== model) await setPref(db, 'geminiModel', res.model);
       await applyScan(res);
@@ -468,11 +471,16 @@ export default function TripForm() {
             </View>
           ) : null}
 
-          {scanning ? <Notice icon="scan" text="Je lis le ticket… (5 à 15 secondes)" /> : null}
+          {scanning ? <View style={st.scanProgress} accessibilityLiveRegion="polite">
+            <Image source={require('../../../assets/scan-illustration.png')} style={st.scanIllustration} resizeMode="contain" accessibilityIgnoresInvertColors />
+            <Text style={t.name}>{scanStage === 'preparation' ? 'Préparation de la photo…' : scanStage === 'lecture' ? 'Lecture du ticket…' : 'Vérification des articles…'}</Text>
+            <Text style={t.body}>La lecture peut prendre un moment. Tu pourras vérifier les articles ensuite.</Text>
+          </View> : null}
 
           {scan && !scanning ? (
             scan.failed ? (
               <View style={st.failCard} accessibilityLiveRegion="polite">
+                <Image source={require('../../../assets/scan-illustration.png')} style={st.scanIllustration} resizeMode="contain" accessibilityIgnoresInvertColors />
                 <View style={st.failHead}>
                   <Icon name="offline" color={colors.ink} />
                   <Text style={[t.name, ui.flex]}>Ticket non lu</Text>
@@ -702,6 +710,8 @@ const st = sheet(() => ({
   dateHint: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   scanCard: { backgroundColor: colors.primaryContainer, ...bubble('lg'), padding: space.lg, gap: space.sm },
+  scanProgress: { backgroundColor: colors.primaryContainer, ...bubble('lg'), padding: space.lg, gap: space.sm, alignItems: 'center' },
+  scanIllustration: { width: 132, height: 132, alignSelf: 'center' },
   scanHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   scanText: { flex: 1, ...text('title'), color: colors.onPrimaryContainer },
   fallback: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
