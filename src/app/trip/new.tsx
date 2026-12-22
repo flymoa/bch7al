@@ -74,7 +74,7 @@ function ScanProgress({ visible, stage }: { visible: boolean; stage: 'preparatio
 }
 
 export default function TripForm() {
-  useTheme();
+  const { scheme } = useTheme();
   const reduceMotion = useReducedMotion();
   const db = useSQLiteContext();
   const params = useLocalSearchParams<{ id?: string; scan?: string }>();
@@ -722,11 +722,11 @@ export default function TripForm() {
         <ScrollView style={st.stampOverlay} contentContainerStyle={st.stampOverlayContent}>
           <View style={st.stampPopup} accessibilityViewIsModal>
             <Image source={require('../../../assets/stamp-question.png')} style={st.stampImage} resizeMode="contain" accessibilityIgnoresInvertColors />
-            <View style={st.stampDialog}>
+            <View style={[st.stampDialog, scheme === 'light' && st.stampDialogWarm]}>
               <Text accessibilityRole="header" style={st.stampTitle}>Un timbre sur ton ticket ?</Text>
               <Text style={st.stampDescription}>Si un droit de timbre est indiqué, ajoute son montant.</Text>
-              <Button label="Ajouter le timbre" onPress={() => { setStampPrompt(false); setTimeout(() => { scrollRef.current?.scrollTo({ y: Math.max(0, stampY.current - space.lg), animated: true }); stampRef.current?.focus(); }, 350); }} />
-              <Button label="Continuer sans timbre" kind="outline" onPress={() => setStampPrompt(false)} />
+              <Button compact label="Ajouter le timbre" onPress={() => { setStampPrompt(false); setTimeout(() => { scrollRef.current?.scrollTo({ y: Math.max(0, stampY.current - space.lg), animated: true }); stampRef.current?.focus(); }, 350); }} />
+              <Button compact label="Continuer sans timbre" kind="outline" onPress={() => setStampPrompt(false)} />
             </View>
           </View>
         </ScrollView>
@@ -753,10 +753,11 @@ const st = sheet(() => ({
   fullScanImage: { width: 240, height: 240 },
   stampOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
   stampOverlayContent: { flexGrow: 1, justifyContent: 'center', padding: space.xl },
-  stampPopup: { width: '100%', maxWidth: 400, alignSelf: 'center' },
-  stampDialog: { backgroundColor: colors.surface, borderRadius: radius.card, padding: space.xl, paddingTop: 88, gap: space.md },
-  stampImage: { width: 220, height: 220, alignSelf: 'center', marginBottom: -76, zIndex: 1 },
-  stampTitle: { ...text('title'), color: colors.ink, textAlign: 'center', fontSize: 24, lineHeight: 30 },
+  stampPopup: { width: '100%', maxWidth: 360, alignSelf: 'center' },
+  stampDialog: { backgroundColor: colors.surface, borderRadius: 28, padding: space.xl, paddingTop: 62, gap: space.md },
+  stampDialogWarm: { backgroundColor: '#FFF9F0' },
+  stampImage: { width: 180, height: 180, alignSelf: 'center', marginBottom: -62, zIndex: 1 },
+  stampTitle: { ...text('title'), color: colors.ink, textAlign: 'center', fontSize: 21, lineHeight: 27 },
   stampDescription: { ...text('body'), color: colors.ink, textAlign: 'center' },
   fullScanSteps: { alignSelf: 'stretch', gap: space.md, paddingHorizontal: space.lg },
   scanIllustration: { width: 132, height: 132, alignSelf: 'center' },
