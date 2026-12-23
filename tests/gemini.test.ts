@@ -220,14 +220,14 @@ assert.equal(unmatched.discount, 2);
 assert.equal(unmatched.reviewWarnings, undefined);
 assert.equal(unmatched.items[0].unitPrice, 12);
 const ambiguousDiscount = fixture('BIM', '2026-12-02', 9, 1, null, [piece('LAIT', 'Lait', 12), piece('REMISE', 'Remise', -2)]);
-assert.equal(ambiguousDiscount.discount, undefined);
+assert.equal(ambiguousDiscount.discount, 2);
 assert.match(ambiguousDiscount.reviewWarnings?.[0] ?? '', /Remise à vérifier/);
 const avantage = fixture('BIM', '2026-12-02', 15, 1, null, [piece('LAIT', 'Lait', 20), piece('TOTAL AVANTAGE', 'Total avantage', -5)]);
 assert.equal(avantage.discount, 5);
 assert.equal(avantage.items.length, 1);
 const repeatedDiscount = fixture('BIM', '2026-12-02', 15, 1, null, [piece('LAIT', 'Lait', 20), piece('PROMOTION', 'Promotion', -5), piece('TOTAL AVANTAGE', 'Total avantage', -5)]);
-assert.equal(repeatedDiscount.discount, undefined);
-assert.match(repeatedDiscount.reviewWarnings?.[0] ?? '', /Remise à vérifier/);
+assert.equal(repeatedDiscount.discount, 5);
+assert.equal(repeatedDiscount.reviewWarnings, undefined);
 // Regression: a positive Arabic item must not disappear if Gemini mis-signs q or p.
 const positiveArabic = fixture('Soufi', '2026-11-12', 28.8, 3, null, [
   { n: 'شعرية صنية 250 غ', f: 'Vermicelles chinois 250 g', q: -2, k: false, p: null, t: 18 },

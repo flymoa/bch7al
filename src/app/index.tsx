@@ -1,17 +1,34 @@
 // Accueil: the « bch7al … ? » question first, then the month in one night-ink block,
 // the last trips, and what moved. One primary action (the + in the bar).
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Easing, Pressable, ScrollView, Text, View } from 'react-native';
 import { Mark } from '@/components/brand';
 import { Icon } from '@/components/icon';
-import { FadeIn } from '@/components/motion';
+import { FadeIn, useReducedMotion } from '@/components/motion';
 import { ChangeChip, Empty, Group, IconButton, Notice, PriceChip, Row, Screen, SectionHeader, Tile, openNewTrip, s as ui, t } from '@/components/ui';
 import { getPref, listCount, listTrips, monthStats, monthSummary, previousMonth, type MonthStats, type TripRow } from '@/db';
 import { addDays, currentMonth, longDate, money, moneyShort, monthLabel, pct, pctChange, plural, todayIso } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
 import { bubble, colors, sheet, text, useTheme } from '@/theme';
 import { radius, size, space } from '@/tokens';
+
+function AnimatedTotal({ value }: { value: number }) {
+  const reduce = useReducedMotion();
+  const animated = useRef(new Animated.Value(0)).current;
+  const [display, setDisplay] = useState(reduce ? value : 0);
+  useEffect(() => {
+    const listener = animated.addListener(({ value: current }) => setDisplay(current));
+    if (reduce) {
+      animated.setValue(value);
+    } else {
+      animated.setValue(0);
+      Animated.timing(animated, { toValue: value, duration: 650, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+    }
+    return () => { animated.stopAnimation(); animated.removeListener(listener); };
+  }, [animated, reduce, value]);
+  return <Text style={st.heroTotal} accessibilityElementsHidden importantForAccessibility="no">{moneyShort(display)}</Text>;
+}
 
 export default function Home() {
   useTheme();
@@ -98,7 +115,7 @@ export default function Home() {
                 <Icon name="next" size={size.iconDense} color={colors.onHeroMuted} />
               </View>
               <View style={st.heroRow}>
-                <Text style={st.heroTotal}>{moneyShort(stats.total)}</Text>
+                <AnimatedTotal value={stats.total} />
                 <Text style={st.heroUnit}>DH</Text>
               </View>
               <View style={st.heroMeta}>

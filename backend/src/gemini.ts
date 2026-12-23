@@ -99,6 +99,7 @@ export function geminiToReceipt(text: string): ReceiptResult {
   const grouped = /carrefour|marjane/i.test(store ?? '');
   let stamp: number | null = n(data.stamp_duty);
   let discount = 0;
+  let discountSummary = 0;
   for (const raw of Array.isArray(data.items) ? data.items : []) {
     const rawQty = n(raw?.q ?? raw?.qty) ?? 1;
     const rawPrice = n(raw?.p ?? raw?.unit_price);
@@ -113,7 +114,8 @@ export function geminiToReceipt(text: string): ReceiptResult {
       continue;
     }
     if (line !== null && line < 0 && /\b(remise|r[ée]duction|promotion|discount|avantage)\b/i.test(printed || normalized)) {
-      discount += Math.abs(line);
+      if (/^(?:sous[- ]?)?total\b/i.test(printed || normalized)) discountSummary += Math.abs(line);
+      else discount += Math.abs(line);
       continue;
     }
     if (NON_PRODUCT.test(printed) || NON_PRODUCT.test(normalized)) continue;
@@ -157,13 +159,14 @@ export function geminiToReceipt(text: string): ReceiptResult {
     items.push(item);
     amounts.push(round(amount, 2));
   }
+  // A summary repeats the individual discount lines; use it only when those are absent.
+  discount = discount || discountSummary;
   const date = typeof data.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.date) ? data.date : null;
   const count = n(data.article_count);
   const printedTotal = n(data.total);
   const discountedTotal = items.reduce((sum, item) => sum + item.qty * item.unitPrice, 0) + (stamp ?? 0) - discount;
   if (discount > 0 && (printedTotal === null || Math.abs(discountedTotal - printedTotal) > 0.10)) {
     reviewWarnings.push('Remise à vérifier : le total du ticket ne permet pas de confirmer le montant.');
-    discount = 0;
   }
   return {
     store,
