@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createScanHandler, type ScanQuotaRpc, type ScanConfig } from '../backend/src/scan-handler';
-import { callGroq, groqBody, GROQ_MODEL, GROQ_RESERVATION } from '../backend/src/groq';
+import { callGroq, groqRead, groqBody, GROQ_MODEL, GROQ_RESERVATION } from '../backend/src/groq';
+import { RECEIPT_PROMPT } from '../backend/src/receipt-prompt';
 import { GEMINI_MODELS, GeminiError, geminiToReceipt } from '../backend/src/gemini';
 import { createScanTransport, scanEndpoint, ScanTransportError } from '../src/security/scan-transport';
 
@@ -108,9 +109,9 @@ async function main() {
   const bad=createScanTransport(url,tokens,async()=>Response.json({receipt:{model:GEMINI_MODELS[0]}}));
   await assert.rejects(bad(image,id),e=>e instanceof ScanTransportError && e.code==='invalid_response');
   const groqEnv: ScanConfig = {SCAN_ENABLED:'true', PILOT_UID:'owner', SCAN_PROVIDER:'groq', GROQ_API_KEY:'synthetic-groq', GROQ_ZDR_CONFIRMED:'true'};
-  let calls=0, refunds=0, failureMode='';
+  let calls=0, refunds=0, failureMode='', cooldown=false;
   const quota: ScanQuotaRpc = {
-    async beginScan(){ return {allowed:true,lease:'lease',expiresAt:Date.now()+120000}; },
+    async beginScan(){ return cooldown ? {allowed:false,reason:'provider_rpm',retryAfterSeconds:17} : {allowed:true,lease:'lease',expiresAt:Date.now()+120000}; },
     async reserveProviderAttempt(_u,_i,_l,n,m,b){ assert.equal(m,GROQ_MODEL); assert.equal(b,GROQ_RESERVATION); return {allowed:true,attemptNumber:n,permitExpiresAt:Date.now()+5000,dailyRemaining:4,monthlyRemaining:19}; },
     async settleProviderAttempt(){ return true; },
     async finishScan(_u,_i,_l,refund){if(refund)refunds++;return true;}
@@ -118,6 +119,7 @@ async function main() {
   const groqHandler=createScanHandler(async()=>({ok:true,uid:'owner',appId:'synthetic'}),async()=>{throw new Error('Gemini fallback forbidden');},async(body,key)=>{
     calls++; assert.equal(key,'synthetic-groq'); const b=body as any;
     assert.equal(b.model,GROQ_MODEL); assert.equal(b.messages[0].content[1].image_url.url,'data:image/jpeg;base64,'+image);
+    assert.equal(b.messages[0].content[0].text, RECEIPT_PROMPT);
     assert.equal(b.response_format.type,'json_object'); assert.equal(b.reasoning_effort,'none');
     if(failureMode==='quota')throw new GeminiError('fake upstream',429);
     return {usage:{total_tokens:3200},choices:[{finish_reason:failureMode==='truncated'?'length':'stop',message:{content:extraction}}]};
@@ -128,9 +130,40 @@ async function main() {
   assert.deepEqual(gBody.receipt,{...geminiToReceipt(extraction),model:GROQ_MODEL});
   const gClient=createScanTransport(url,tokens,async()=>Response.json(gBody));
   assert.equal((await gClient(image,id)).model,GROQ_MODEL);
+  cooldown=true;
+  const cooling=await groqRequest();
+  assert.equal(cooling.status,429);
+  assert.equal(cooling.headers.get('Retry-After'),'17');
+  assert.deepEqual(await cooling.json(),{error:'service_quota',retryAfterSeconds:17});
+  const coolingClient=createScanTransport(url,tokens,async()=>Response.json({error:'service_quota',retryAfterSeconds:17},{status:429}));
+  await assert.rejects(coolingClient(image,id),e=>e instanceof ScanTransportError && e.code==='service_quota' && e.retryAfterSeconds===17 && !e.ambiguous);
+  assert.equal(calls,1);
+  cooldown=false;
   failureMode='quota'; assert.equal((await groqRequest()).status,429); assert.equal(refunds,1);
   failureMode='truncated'; assert.equal((await groqRequest()).status,422); assert.equal(refunds,1);
   assert.equal(calls,3);
+  // Mock provider output, not OCR accuracy: isolate parsing, original labels,
+  // quantities, commercial names, weight and cancellation behavior across stores.
+  const cases = [
+    { store:'Soufi', total:18, items:[{n:'شعرية صنية 250 غ',f:'Vermicelles chinois 250 g',q:2,k:false,t:18}], expected:'Vermicelles chinois 250 g', raw:'شعرية صنية 250 غ', qty:2, unit:'pièce' },
+    { store:'El Herri', total:9, items:[{n:'حليب كامل الدسم',f:'Lait entier',q:1,k:false,t:9}], expected:'Lait entier', raw:'حليب كامل الدسم', qty:1, unit:'pièce' },
+    { store:'Carrefour', total:5, items:[{n:'(4)2303641 CHAMPIGNON DE PARIS',f:'Champignon de Paris',c:'2303641',q:2,k:false,t:5}], expected:'Champignon de Paris', raw:'CHAMPIGNON DE PARIS', qty:2, unit:'pièce' },
+    { store:'Marjane', total:32.62, items:[{n:'POMMES',f:'Pommes',q:0.628,k:true,p:51.95,t:32.62}], expected:'Pommes', raw:'POMMES', qty:0.628, unit:'kg' },
+    { store:'BIM', total:10, items:[{n:'LAIT UHT 1L',f:'Lait UHT 1 L',q:2,k:false,t:10},{n:'SUCRE',f:'Sucre',q:1,k:false,t:8},{n:'SUCRE',f:'Sucre',q:1,k:false,t:-8}], expected:'Lait UHT 1 L', raw:'LAIT UHT 1L', qty:2, unit:'pièce' }
+  ];
+  for (const sample of cases) {
+    const read=await groqRead(image,'synthetic-key',async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify(sample)}}]}));
+    assert.equal(read.items.length,1);
+    assert.equal(read.items[0].name,sample.expected);
+    assert.equal(read.items[0].rawName,sample.raw);
+    assert.equal(read.items[0].qty,sample.qty);
+    assert.equal(read.items[0].unit,sample.unit);
+    assert.equal(read.total,sample.total);
+    if(sample.store==='Carrefour') assert.equal(read.items[0].productCode,'2303641');
+  }
+  const uncertain=await groqRead(image,'synthetic-key',async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify({items:[{n:'ماركة غير واضحة',f:null,q:1,t:4}],total:4})}}]}));
+  assert.equal(uncertain.items[0].name,'ماركة غير واضحة');
+  assert.ok(!uncertain.items[0].unnamed);
   const savedFetch=globalThis.fetch;
   try {
     globalThis.fetch=async (input,init)=>{

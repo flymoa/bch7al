@@ -305,7 +305,13 @@ console.log('Multi-installation quotas: independent 5/day and 20/month, owner ex
     assert.ok(f.p.reserveAttempt(user,req,b.lease,1,model,8000,true,true).allowed);
     assert.ok(f.p.settleAttempt(user,req,b.lease,1));
     assert.ok(f.p.finish(user,req,b.lease,true)); // refund logical credit, never provider attempt
-    f.advance(61_000);
+    if(i===0){
+      f.advance(10_000);
+      assert.deepEqual(f.p.begin(user,id(),true,true),{allowed:false,reason:'provider_rpm',retryAfterSeconds:50});
+      f.advance(10_000);
+      assert.deepEqual(f.p.begin(user,id(),true,true),{allowed:false,reason:'provider_rpm',retryAfterSeconds:40});
+      f.advance(40_000);
+    } else f.advance(61_000);
     f.p.cleanup();
     f.restart();
   }

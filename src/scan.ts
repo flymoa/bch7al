@@ -63,6 +63,8 @@ export async function readPhoto(asset: Photo, geminiModel?: string | null, onSta
       upload_timeout: 'Envoi de la photo trop lent. Réessaie.',
       unreadable: 'Le service IA n’a pas pu lire le ticket. Réessaie avec une photo nette.',
     };
+    if (e.code === 'service_quota' && e.retryAfterSeconds !== undefined)
+      return failed(`Réessaie dans environ ${e.retryAfterSeconds} s. La photo est conservée.`);
     return failed(warnings[e.code] ?? 'Le service de lecture est temporairement indisponible. Réessaie dans quelques instants.', e.ambiguous);
   }
 }

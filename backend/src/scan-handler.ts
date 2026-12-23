@@ -28,9 +28,13 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 function response(data: object, status = 200) {
   return Response.json(data, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 }
-function failure(code: string, status: number) { return response({ error: code }, status); }
+function failure(code: string, status: number, retryAfterSeconds?: number) {
+  if (status === 429 && retryAfterSeconds !== undefined) return Response.json({ error: code, retryAfterSeconds }, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Retry-After': String(retryAfterSeconds) } });
+  return response({ error: code }, status);
+}
 function gate(code: string, status: number): never { throw new ScanGateError(code, status); }
-function quotaError(reason: string): ScanGateError {
+function quotaError(reason: string, retryAfterSeconds?: number): ScanGateError {
+  if (retryAfterSeconds !== undefined && Number.isInteger(retryAfterSeconds) && retryAfterSeconds >= 1 && retryAfterSeconds <= 60 && ['admission_rate', 'provider_rpm', 'provider_tpm'].includes(reason)) return new ScanGateError('service_quota', 429, retryAfterSeconds);
   switch (reason) {
     case 'user_daily': return new ScanGateError('user_daily_limit', 429);
     case 'user_monthly': return new ScanGateError('user_monthly_limit', 429);
@@ -142,7 +146,7 @@ export function createScanHandler(verify: Verify = authenticateFirebaseRequest, 
       const begin = await quota.beginScan(auth.uid, input.requestId);
       if (!begin.allowed) {
         console.info('[scan admission]', begin.reason);
-        throw quotaError(begin.reason);
+        throw quotaError(begin.reason, begin.retryAfterSeconds);
       }
       let ordinal = 0;
       let providerErrorSeen = false;
@@ -203,7 +207,7 @@ export function createScanHandler(verify: Verify = authenticateFirebaseRequest, 
         try { await quota.finishScan(auth.uid, input.requestId, begin.lease, refund); } catch { /* no sensitive logs */ }
       }
     } catch (e) {
-      if (e instanceof ScanGateError) return failure(e.code, e.status);
+      if (e instanceof ScanGateError) return failure(e.code, e.status, e.retryAfterSeconds);
       if (e instanceof GeminiError && e.status === 429) return failure('service_quota', 429);
       if (e instanceof GeminiError && [401,403,500,502,503,504].includes(e.status)) return failure('scan_unavailable', 503);
       // Never return provider text, receipt data from errors, stack traces, or credentials.

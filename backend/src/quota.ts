@@ -30,7 +30,7 @@ export interface QuotaDb {
 }
 type Denial = 'disabled' | 'invalid' | 'duplicate' | 'busy' | 'user_daily' | 'user_monthly' |
   'global_daily' | 'global_monthly' | 'admission_rate' | 'lease_expired' | 'attempt_limit' | 'provider_rpm' | 'provider_rpd' | 'provider_tpm' | 'attempt_in_flight';
-type Rejected = { allowed: false; reason: Denial };
+type Rejected = { allowed: false; reason: Denial; retryAfterSeconds?: number };
 export type BeginResult = Rejected | { allowed: true; lease: string; expiresAt: number };
 export type AttemptResult = Rejected | { allowed: true; dailyRemaining: number | null; monthlyRemaining: number | null; attemptNumber: number; permitExpiresAt: number };
 const deny = (reason: Denial): Rejected => ({ allowed: false, reason });
@@ -142,6 +142,13 @@ export class QuotaPolicy {
   private eventCount(kind: string, model: string, now: number) {
     return this.count('SELECT COUNT(*) AS count FROM quota_events WHERE kind=? AND model=? AND at>?', kind, model, now - MINUTE);
   }
+  // Calculate cooldown from the actual rolling window. A rejected Groq retry
+  // must not create an admission record or extend the wait.
+  private retrySeconds(kind: string, model: string, now: number, cap: number): number {
+    const events = this.db.query('SELECT at FROM quota_events WHERE kind=? AND model=? AND at>? ORDER BY at DESC LIMIT ?', kind, model, now - MINUTE, cap);
+    const oldest = Number(events.at(-1)?.at ?? now);
+    return Math.min(60, Math.max(1, Math.ceil((oldest + MINUTE - now) / 1000)));
+  }
   begin(uid: string, requestId: string, unlimited = false, publicMode = false): BeginResult {
     const c = this.settings;
     if (!c) return deny('disabled');
@@ -154,6 +161,16 @@ export class QuotaPolicy {
       const limit = this.limit(this.usage(uid, now), c, unlimited, publicMode);
       if (limit) return limit;
       if (this.count('SELECT COUNT(*) AS count FROM scan_requests WHERE finished=0 AND lease_until>?', now) >= c.concurrent) return deny('busy');
+      if (c.providers[GROQ_MODEL_ID]) {
+        const providerBlocked = this.eventCount('provider', GROQ_MODEL_ID, now) >= 1;
+        const admissionBlocked = this.eventCount('admission', '', now) >= c.admissions;
+        if (providerBlocked || admissionBlocked) return {
+          allowed: false, reason: providerBlocked ? 'provider_rpm' : 'admission_rate',
+          retryAfterSeconds: Math.max(
+            providerBlocked ? this.retrySeconds('provider', GROQ_MODEL_ID, now, 1) : 0,
+            admissionBlocked ? this.retrySeconds('admission', '', now, c.admissions) : 0)
+        };
+      }
       if (this.eventCount('admission', '', now) >= c.admissions) return deny('admission_rate');
       const lease = crypto.randomUUID();
       const expiresAt = now + LEASE_MS;
