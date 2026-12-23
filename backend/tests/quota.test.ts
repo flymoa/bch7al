@@ -291,3 +291,30 @@ console.log('Owner-only exemption: logical caps waived, provider and anti-abuse 
   assert.equal(normalScan(other).monthlyRemaining,19);
 }
 console.log('Multi-installation quotas: independent 5/day and 20/month, owner exempt, reset verified.');
+
+
+// Groq uses a separate, fixed budget. Cleanup must preserve the rolling 24h history.
+{
+  const f = fixture({ SCAN_PROVIDER:'groq', GROQ_ZDR_CONFIRMED:'true' });
+  const model = 'qwen/qwen3.8-27b';
+  for(let i=0;i<24;i++){
+    const req=id(); const b=f.p.begin(user,req,true,true);
+    assert.ok(b.allowed);
+    assert.deepEqual(f.p.reserveAttempt(user,req,b.lease,1,MODELS[0],8000,true,true),denied('invalid'));
+    assert.deepEqual(f.p.reserveAttempt(user,req,b.lease,1,model,7999,true,true),denied('invalid'));
+    assert.ok(f.p.reserveAttempt(user,req,b.lease,1,model,8000,true,true).allowed);
+    assert.ok(f.p.settleAttempt(user,req,b.lease,1));
+    assert.ok(f.p.finish(user,req,b.lease,true)); // refund logical credit, never provider attempt
+    f.advance(61_000);
+    f.p.cleanup();
+    f.restart();
+  }
+  const req=id(); const b=f.p.begin(user,req,true,true); assert.ok(b.allowed);
+  assert.deepEqual(f.p.reserveAttempt(user,req,b.lease,1,model,8000,true,true),denied('provider_rpd'));
+  assert.ok(f.p.finish(user,req,b.lease));
+  f.advance(24*60*60*1000); f.p.cleanup();
+  const next=id(); const n=f.p.begin(user,next,true,true); assert.ok(n.allowed);
+  assert.ok(f.p.reserveAttempt(user,next,n.lease,1,model,8000,true,true).allowed);
+  assert.equal(fixture({SCAN_PROVIDER:'groq'}).p.remaining(user),null);
+}
+console.log('Groq-only provider caps, 24-hour cleanup and fail-closed ZDR gate passed.');

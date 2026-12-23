@@ -1,3 +1,4 @@
+import { callGroq, groqRead, GROQ_MODEL, GROQ_RESERVATION } from './groq';
 import { authenticateFirebaseRequest, type FirebaseConfig } from './firebase-auth';
 import { callGemini, createGeminiState, GEMINI_MODELS, GeminiError, geminiRead, ScanGateError, type GeminiState } from './gemini';
 import { pilotUid } from "./pilot";
@@ -15,6 +16,7 @@ export interface ScanConfig extends FirebaseConfig {
   PILOT_UID?: string;
   PILOT_ENABLED?: string;
   PUBLIC_SCANNING_ENABLED?: string;
+  SCAN_PROVIDER?: string; GROQ_ZDR_CONFIRMED?: string; GROQ_API_KEY?: string;
   GEMINI_API_KEY?: string;
   GEMINI_INPUT_TOKEN_UPPER_BOUND?: string;
 }
@@ -114,12 +116,14 @@ function stateFor(uid: string): GeminiState {
   return state;
 }
 
-export function createScanHandler(verify: Verify = authenticateFirebaseRequest, provider = callGemini) {
+export function createScanHandler(verify: Verify = authenticateFirebaseRequest, provider = callGemini, groqProvider = callGroq) {
   return async function scan(request: Request, env: ScanConfig, getQuota: () => ScanQuotaRpc): Promise<Response> {
     if (request.method !== 'POST') return failure('method_not_allowed', 405);
     const rawBound = env.GEMINI_INPUT_TOKEN_UPPER_BOUND ?? '';
-    const bound = /^\d+$/.test(rawBound) ? Number(rawBound) : 0;
-    const key = env.GEMINI_API_KEY?.trim();
+    const groq = env.SCAN_PROVIDER === 'groq';
+    if ((groq && env.GROQ_ZDR_CONFIRMED !== 'true') || (env.SCAN_PROVIDER !== undefined && !['gemini', 'groq'].includes(env.SCAN_PROVIDER))) return failure('scanner_disabled', 503);
+    const bound = groq ? GROQ_RESERVATION : /^\d+$/.test(rawBound) ? Number(rawBound) : 0;
+    const key = (groq ? env.GROQ_API_KEY : env.GEMINI_API_KEY)?.trim();
     if (env.SCAN_ENABLED !== 'true' || !pilotUid(env.PILOT_UID) || !key || !Number.isSafeInteger(bound) || bound <= 0) return failure('scanner_disabled', 503);
     try {
       // Auth first; unauthorized callers never cause body processing or quota writes.
@@ -146,9 +150,9 @@ export function createScanHandler(verify: Verify = authenticateFirebaseRequest, 
       let extractionSucceeded = false;
       const transport: typeof callGemini = async (body, apiKey, ms) => {
         const stop = Date.now() + ms;
-        if (request.signal.aborted || bound < reservationFloor(body)) return gate('scan_unavailable', 503);
+        if (request.signal.aborted || (!groq && bound < reservationFloor(body))) return gate('scan_unavailable', 503);
         const model = (body as { model?: unknown }).model;
-        if (typeof model !== 'string' || !GEMINI_MODELS.includes(model)) return gate('scan_unavailable', 503);
+        if (typeof model !== 'string' || !(groq ? model === GROQ_MODEL : GEMINI_MODELS.includes(model))) return gate('scan_unavailable', 503);
         // Ambiguous RPC outcomes are never retried: no provider call without a confirmed permit.
         let permit: AttemptResult;
         try { permit = await quota.reserveProviderAttempt(auth.uid, input.requestId, begin.lease, ordinal + 1, model, bound); }
@@ -164,21 +168,22 @@ export function createScanHandler(verify: Verify = authenticateFirebaseRequest, 
           const remaining = Math.min(ms, stop - Date.now(), begin.expiresAt - Date.now());
           if (permit.attemptNumber !== ordinal || Date.now() >= permit.permitExpiresAt ||
               remaining <= 0 || request.signal.aborted) return gate('scan_unavailable', 503);
-          // No prompt, model URL or key from the incoming request ever reaches Google.
+          // Provider, prompt and credentials are selected by the server.
           let result: Awaited<ReturnType<typeof callGemini>>;
           try {
-            result = await provider(body, apiKey, remaining);
+            result = await (groq ? groqProvider : provider)(body, apiKey, remaining);
             uncertainOrSuccessful = true;
           } catch (error) {
             if (error instanceof GeminiError && error.status !== 408) providerErrorSeen = true;
             else uncertainOrSuccessful = true;
             throw error;
           }
-          const used = result?.usage?.total_input_tokens;
+          const used = groq ? result?.usage?.total_tokens : result?.usage?.total_input_tokens;
           if (Number.isSafeInteger(used) && used >= 0) {
-            console.info('[pilot usage]', model, 'input_tokens', used, 'reserved', bound);
+            console.info('[pilot usage]', model, groq ? 'total_tokens' : 'input_tokens', used, 'reserved', bound);
             if (used > bound) return gate('scan_unavailable', 503);
-          } else console.info('[pilot usage]', model, 'input_tokens_unavailable');
+          } else if (groq) return gate('scan_unavailable', 503);
+          else console.info('[pilot usage]', model, 'input_tokens_unavailable');
           return result;
         } finally {
           let settled = false;
@@ -188,7 +193,7 @@ export function createScanHandler(verify: Verify = authenticateFirebaseRequest, 
         }
       };
       try {
-        const result = await geminiRead(input.image, 'image/jpeg', key, input.preferred, transport, stateFor(auth.uid));
+        const result = groq ? await groqRead(input.image, key, transport) : await geminiRead(input.image, 'image/jpeg', key, input.preferred, transport, stateFor(auth.uid));
         extractionSucceeded = true;
         return response({ receipt: result });
       } finally {
@@ -214,3 +219,4 @@ export function createScanHandler(verify: Verify = authenticateFirebaseRequest, 
   };
 }
 export const handleSecureScan = createScanHandler();
+

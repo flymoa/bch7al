@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createScanHandler, type ScanQuotaRpc, type ScanConfig } from '../backend/src/scan-handler';
+import { callGroq, groqBody, GROQ_MODEL, GROQ_RESERVATION } from '../backend/src/groq';
 import { GEMINI_MODELS, GeminiError, geminiToReceipt } from '../backend/src/gemini';
 import { createScanTransport, scanEndpoint, ScanTransportError } from '../src/security/scan-transport';
 
@@ -106,6 +107,43 @@ async function main() {
   await assert.rejects(disabled(image,id),e=>e instanceof ScanTransportError && e.code==='scanner_disabled');
   const bad=createScanTransport(url,tokens,async()=>Response.json({receipt:{model:GEMINI_MODELS[0]}}));
   await assert.rejects(bad(image,id),e=>e instanceof ScanTransportError && e.code==='invalid_response');
+  const groqEnv: ScanConfig = {SCAN_ENABLED:'true', PILOT_UID:'owner', SCAN_PROVIDER:'groq', GROQ_API_KEY:'synthetic-groq', GROQ_ZDR_CONFIRMED:'true'};
+  let calls=0, refunds=0, failureMode='';
+  const quota: ScanQuotaRpc = {
+    async beginScan(){ return {allowed:true,lease:'lease',expiresAt:Date.now()+120000}; },
+    async reserveProviderAttempt(_u,_i,_l,n,m,b){ assert.equal(m,GROQ_MODEL); assert.equal(b,GROQ_RESERVATION); return {allowed:true,attemptNumber:n,permitExpiresAt:Date.now()+5000,dailyRemaining:4,monthlyRemaining:19}; },
+    async settleProviderAttempt(){ return true; },
+    async finishScan(_u,_i,_l,refund){if(refund)refunds++;return true;}
+  };
+  const groqHandler=createScanHandler(async()=>({ok:true,uid:'owner',appId:'synthetic'}),async()=>{throw new Error('Gemini fallback forbidden');},async(body,key)=>{
+    calls++; assert.equal(key,'synthetic-groq'); const b=body as any;
+    assert.equal(b.model,GROQ_MODEL); assert.equal(b.messages[0].content[1].image_url.url,'data:image/jpeg;base64,'+image);
+    assert.equal(b.response_format.type,'json_object'); assert.equal(b.reasoning_effort,'none');
+    if(failureMode==='quota')throw new GeminiError('fake upstream',429);
+    return {usage:{total_tokens:3200},choices:[{finish_reason:failureMode==='truncated'?'length':'stop',message:{content:extraction}}]};
+  });
+  const groqRequest=(config=groqEnv)=>groqHandler(new Request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId:id,image,preferred:GEMINI_MODELS[0]})}),config,()=>quota);
+  assert.equal((await groqRequest({...groqEnv,GROQ_ZDR_CONFIRMED:'false'})).status,503); assert.equal(calls,0);
+  const g=await groqRequest(); assert.equal(g.status,200); const gBody=await g.json();
+  assert.deepEqual(gBody.receipt,{...geminiToReceipt(extraction),model:GROQ_MODEL});
+  const gClient=createScanTransport(url,tokens,async()=>Response.json(gBody));
+  assert.equal((await gClient(image,id)).model,GROQ_MODEL);
+  failureMode='quota'; assert.equal((await groqRequest()).status,429); assert.equal(refunds,1);
+  failureMode='truncated'; assert.equal((await groqRequest()).status,422); assert.equal(refunds,1);
+  assert.equal(calls,3);
+  const savedFetch=globalThis.fetch;
+  try {
+    globalThis.fetch=async (input,init)=>{
+      assert.equal(input,'https://api.groq.com/openai/v1/chat/completions');
+      assert.equal(init?.redirect,'manual');
+      assert.equal(new Headers(init?.headers).get('Authorization'),'Bearer synthetic-key');
+      return Response.json({choices:[]});
+    };
+    await callGroq(groqBody(image),'synthetic-key',1000);
+    globalThis.fetch=async()=>new Response('',{status:302,headers:{Location:'https://example.invalid'}});
+    await assert.rejects(callGroq(groqBody(image),'synthetic-key',1000),/redirect rejected/);
+  } finally {globalThis.fetch=savedFetch;}
   console.log('Secure scan transport, quota gating and extraction parity passed.');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
+

@@ -82,3 +82,18 @@ For the private pilot only, set the Worker variable `PILOT_OWNER_UNLIMITED=true`
 ### Multi-installation access
 
 After review, `PUBLIC_SCANNING_ENABLED=true` admits every successfully verified Firebase Auth UID carrying a valid App Check token for the registered Android app. Keep the original `PILOT_UID` private and unchanged. With `PILOT_OWNER_UNLIMITED=true`, that UID alone is exempt from the logical daily/monthly limits. Every other UID is independently limited to 5 logical scans per UTC day and 20 per UTC calendar month. The old collective 5/20 pilot limits apply only when public mode is false; shared Gemini RPM/RPD/TPM, rate, concurrency, duplicate protection and token reservations still apply to everyone. Shared provider exhaustion can temporarily affect every installation, including the owner. Anonymous Firebase UIDs represent app installations, not permanent hardware identity; reinstalling or clearing data may create a new UID, so this is not a device-unique abuse guarantee. Do not auto-promote the first caller or grant owner status client-side. No billing changes. To roll back multi-installation mode, unset `PUBLIC_SCANNING_ENABLED` or set it false.
+
+
+## Groq vision pilot (staged; no automatic provider switch)
+
+The existing production deployment remains on its configured provider until the operator explicitly switches. To prepare a Groq pilot:
+
+- Verify the Groq account is on the Free plan and the model `qwen/qwen3.8-27b` is actually available at the documented limits. Use a dedicated API key stored as the encrypted runtime secret `GROQ_API_KEY`; do not put it into build variables, app code, or Git.
+- Enable inference zero data retention in the Groq organization Data Controls and independently verify that setting. `GROQ_ZDR_CONFIRMED=true` is an operator attestation, not an API-based verification.
+- Build and install the updated Android client before the switch; older clients reject the new model identifier.
+- First test an authenticated owner-only pilot with synthetic French and Arabic receipts. Under the existing Cloudflare Worker settings set `PUBLIC_SCANNING_ENABLED=false`, `SCAN_PROVIDER=groq` and `GROQ_ZDR_CONFIRMED=true` in the same configuration deploy; retain all Firebase and Durable Object bindings. Verify `/health`, credit behavior, and accuracy, including long receipts and rate limits. Never use real user receipts until privacy disclosures, terms, consent, and cross-border processing obligations have been reviewed.
+- An explicit Groq mode never sends receipts to Gemini. If Groq is unavailable, scanning returns the existing service-unavailable or quota error; manual entry stays available. Do not silently roll back to unpaid Gemini for public users.
+- The conservative shared Groq budget is 1 attempt per rolling minute and 24 attempts per rolling 24 hours (8,000 tokens reserved per attempt, 192,000 reserved per 24 hours); this includes the owner and confirmed provider failures. Actual account limits may be lower. Groq enforces its own provider limits. Existing per-user logical scan limits and credit refund behavior are unchanged.
+- Do not enable billing or increase limits. A public launch also requires testing the preview model's receipt accuracy and updated privacy policy and in-app disclosure. No synthetic/mock test proves real OCR quality or Play Store approval.
+
+Official references: https://console.groq.com/docs/vision, https://console.groq.com/docs/rate-limits, https://console.groq.com/docs/your-data.

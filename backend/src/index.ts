@@ -7,6 +7,7 @@ import { QuotaPolicy, quotaUserKey, isUnlimitedPilot, publicScanningEnabled, typ
 interface Env extends QuotaEnv {
   PILOT_ENABLED?: string;
   PILOT_UID?: string;
+  GROQ_API_KEY?: string;
   GEMINI_API_KEY?: string;
   GEMINI_INPUT_TOKEN_UPPER_BOUND: string;
   FIREBASE_PROJECT_NUMBER: string;
@@ -73,4 +74,5 @@ export default {
     return Response.json({ error: "not_found" }, { status: 404 });
   }
 };
+
 

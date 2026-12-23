@@ -1,4 +1,4 @@
-// Android: photograph or pick a receipt. Recognition is Gemini-only.
+// Android: photograph or pick a receipt. Recognition uses the secure backend.
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import type { ReceiptResult } from './receipt';
@@ -61,7 +61,7 @@ export async function readPhoto(asset: Photo, geminiModel?: string | null, onSta
       invalid_response: 'Réponse incomplète. Réessaie pour vérifier la demande précédente.',
       payload_too_large: 'La photo est trop volumineuse. Reprends le ticket ou saisis-le à la main.',
       upload_timeout: 'Envoi de la photo trop lent. Réessaie.',
-      unreadable: 'Gemini n’a pas pu lire le ticket. Réessaie avec une photo nette.',
+      unreadable: 'Le service IA n’a pas pu lire le ticket. Réessaie avec une photo nette.',
     };
     return failed(warnings[e.code] ?? 'Le service de lecture est temporairement indisponible. Réessaie dans quelques instants.', e.ambiguous);
   }
@@ -76,4 +76,5 @@ async function shrink(uri: string): Promise<string> {
   if (!out.base64) throw new Error('Photo illisible');
   return out.base64;
 }
+
 

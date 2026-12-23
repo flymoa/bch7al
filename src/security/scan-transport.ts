@@ -2,7 +2,7 @@ import type { ReceiptItem, ReceiptResult } from '../receipt';
 import type { SecurityTokens } from './firebase-core';
 
 type ModelReceipt = ReceiptResult & { model: string };
-const models = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+const models = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'qwen/qwen3.8-27b'];
 const timeoutMs = 105_000;
 export class ScanTransportError extends Error {
   constructor(public code: string, public ambiguous = false) { super(code); }
@@ -104,3 +104,4 @@ export function createScanTransport(configured: string | undefined,
     throw new ScanTransportError('unauthorized');
   };
 }
+

@@ -1,6 +1,10 @@
 // Server-side admission policy. No receipt images, content, results, or tokens stored.
 export const MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'] as const;
-type Model = typeof MODELS[number];
+export const GROQ_MODEL_ID = 'qwen/qwen3.8-27b';
+export const GROQ_TOKEN_RESERVATION = 8000;
+const GROQ_DAY_MS = 24 * 60 * 60 * 1000;
+const GROQ_ATTEMPT_CAP = 24;
+type Model = typeof MODELS[number] | typeof GROQ_MODEL_ID;
 type Caps = { rpm: number; rpd: number; tpm: number };
 export const DAILY_SCANS = 5;
 export const MONTHLY_SCANS = 20;
@@ -12,11 +16,12 @@ export const MAX_ATTEMPTS = 9;
 const RETAIN_MS = 48 * 60 * 60 * 1000;
 const MINUTE = 60_000;
 export type QuotaEnv = {
+  SCAN_PROVIDER?: string; GROQ_ZDR_CONFIRMED?: string;
   SCAN_ENABLED: string; GLOBAL_DAILY_LIMIT: string; GLOBAL_MONTHLY_LIMIT: string;
   GLOBAL_CONCURRENT_LIMIT: string; GLOBAL_ADMISSIONS_PER_MINUTE: string; PROVIDER_LIMITS_JSON: string;
   PILOT_ENABLED?: string; PILOT_UID?: string; PILOT_OWNER_UNLIMITED?: string; PUBLIC_SCANNING_ENABLED?: string;
 };
-type Config = { daily: number; monthly: number; concurrent: number; admissions: number; providers: Record<Model, Caps> };
+type Config = { daily: number; monthly: number; concurrent: number; admissions: number; providers: Partial<Record<Model, Caps>> };
 type SqlArg = string | number | null;
 type Row = Record<string, unknown>;
 export interface QuotaDb {
@@ -40,6 +45,13 @@ function config(env: QuotaEnv): Config | null {
   const concurrent = positiveString(env.GLOBAL_CONCURRENT_LIMIT);
   const admissions = positiveString(env.GLOBAL_ADMISSIONS_PER_MINUTE);
   if (!daily || !monthly || !concurrent || !admissions) return null;
+  if (env.SCAN_PROVIDER === 'groq') {
+    if (env.GROQ_ZDR_CONFIRMED !== 'true') return null;
+    return { daily, monthly, concurrent, admissions, providers: {
+      [GROQ_MODEL_ID]: { rpm: 1, rpd: GROQ_ATTEMPT_CAP, tpm: GROQ_TOKEN_RESERVATION }
+    } };
+  }
+  if (env.SCAN_PROVIDER !== undefined && env.SCAN_PROVIDER !== 'gemini') return null;
   try {
     const providers = JSON.parse(env.PROVIDER_LIMITS_JSON);
     if (!providers || typeof providers !== 'object' || Array.isArray(providers) ||
@@ -155,7 +167,7 @@ export class QuotaPolicy {
     const c = this.settings;
     if (!c) return deny('disabled');
     if (!hash(uid) || !uuid(requestId) || !uuid(lease) || !Number.isSafeInteger(ordinal) ||
-        ordinal < 1 || !positive(inputTokenUpperBound) || !MODELS.includes(model as Model)) return deny('invalid');
+        ordinal < 1 || !positive(inputTokenUpperBound) || !Object.hasOwn(c.providers, model)) return deny('invalid');
     if (ordinal > MAX_ATTEMPTS) return deny('attempt_limit');
     return this.db.transaction(() => {
       const now = this.clock();
@@ -171,6 +183,13 @@ export class QuotaPolicy {
         if (limit) return limit;
       }
       const cap = c.providers[model as Model];
+      if (!cap) return deny('invalid');
+      if (model === GROQ_MODEL_ID) {
+        if (inputTokenUpperBound !== GROQ_TOKEN_RESERVATION) return deny('invalid');
+        // A rolling 24-hour attempt cap is stricter than a fixed daily reset.
+        if (this.count("SELECT COUNT(*) AS count FROM quota_events WHERE kind='provider' AND model=? AND at>?", model, now - GROQ_DAY_MS) >= GROQ_ATTEMPT_CAP)
+          return deny('provider_rpd');
+      }
       if (this.eventCount('provider', model, now) >= cap.rpm) return deny('provider_rpm');
       const usedTokens = this.count("SELECT COALESCE(SUM(tokens),0) AS count FROM quota_events WHERE kind='provider' AND model=? AND at>?", model, now - MINUTE);
       if (inputTokenUpperBound > cap.tpm - usedTokens) return deny('provider_tpm');
@@ -229,7 +248,7 @@ export class QuotaPolicy {
       const { day, month } = utcPeriods(now);
       // Bounded batches, indexed expiry predicates; keep active periods and replay records.
       const rules: [string, string, SqlArg[]][] = [
-        ['quota_events', 'at<=?', [now - MINUTE]],
+        ['quota_events', 'at<=? AND (model<>? OR at<=?)', [now - MINUTE, GROQ_MODEL_ID, now - GROQ_DAY_MS]],
         ['scan_requests', 'retain_until<=?', [now]],
         ['scan_charge_periods', 'retain_until<=?', [now]],
         ['scan_counts', 'period<? AND length(period)=10', [day]],
@@ -248,3 +267,4 @@ export class QuotaPolicy {
     });
   }
 }
+

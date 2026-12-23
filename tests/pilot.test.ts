@@ -25,3 +25,10 @@ for(const change of [{PILOT_UID:''},{PILOT_ENABLED:'false'},{SCAN_ENABLED:'false
   assert.equal(pilotReady({...env,...change}),false,JSON.stringify(change));
 }
 console.log('Pilot limits and closed-by-default configuration passed.');
+
+
+const groqEnv = {...env, SCAN_PROVIDER:'groq', GROQ_ZDR_CONFIRMED:'true', GROQ_API_KEY:'synthetic', GEMINI_API_KEY:undefined };
+assert.equal(pilotReady(groqEnv),true);
+assert.equal(pilotReady({...groqEnv,GROQ_ZDR_CONFIRMED:'false'}),false);
+assert.equal(pilotReady({...groqEnv,GROQ_API_KEY:undefined}),false);
+assert.equal(pilotReady({...groqEnv,SCAN_PROVIDER:'unknown'}),false);
