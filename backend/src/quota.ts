@@ -109,6 +109,11 @@ export class QuotaPolicy {
     const read = (scope: string, period: string) => this.count('SELECT count FROM scan_counts WHERE scope=? AND period=?', scope, period);
     return { day, month, ud: read('u:' + uid, day), um: read('u:' + uid, month), gd: read('global', day), gm: read('global', month) };
   }
+  remaining(uid: string, unlimited = false) {
+    if (!this.settings) return null;
+    const usage = this.usage(uid, this.clock());
+    return { daily: unlimited ? null : Math.max(0, DAILY_SCANS - usage.ud), monthly: unlimited ? null : Math.max(0, MONTHLY_SCANS - usage.um), dailyUsed: usage.ud, monthlyUsed: usage.um };
+  }
   private limit(u: ReturnType<QuotaPolicy['usage']>, c: Config, unlimited: boolean, publicMode: boolean): Rejected | null {
     if (unlimited) return null;
     if (u.ud >= DAILY_SCANS) return deny('user_daily');

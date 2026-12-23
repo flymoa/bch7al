@@ -16,10 +16,10 @@ let pending: Photo | null = null;
 export function setPendingPhoto(p: Photo) { pending = p; }
 export function takePendingPhoto(): Photo | null { const p = pending; pending = null; return p; }
 
-export async function scanReceipt(source: 'camera' | 'gallery' | 'photo', geminiModel?: string | null): Promise<ScanResult | null> {
+export async function scanReceipt(source: 'camera' | 'gallery' | 'photo', geminiModel?: string | null, onStage?: (stage: 'preparation' | 'lecture') => void): Promise<ScanResult | null> {
   if (source === 'photo') {
     const photo = takePendingPhoto();
-    return photo ? readPhoto(photo, geminiModel) : null;
+    return photo ? readPhoto(photo, geminiModel, onStage) : null;
   }
   if (source === 'camera') {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -28,11 +28,11 @@ export async function scanReceipt(source: 'camera' | 'gallery' | 'photo', gemini
   const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.85, allowsEditing: true };
   const picked = source === 'camera' ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
   if (picked.canceled || !picked.assets?.length) return null;
-  return readPhoto(picked.assets[0], geminiModel);
+  return readPhoto(picked.assets[0], geminiModel, onStage);
 }
 
 /** Return a real failure, not fake OCR results; keep the image for Retry. */
-export async function readPhoto(asset: Photo, geminiModel?: string | null): Promise<ScanResult> {
+export async function readPhoto(asset: Photo, geminiModel?: string | null, onStage?: (stage: 'preparation' | 'lecture') => void): Promise<ScanResult> {
   const requestId = asset.scanRequestId ?? newScanRequestId();
   const failed = (warning: string, ambiguous = false): ScanResult => ({
     store: null, date: null, items: [], total: null, expected: null, rows: [], stamp: null,
@@ -40,7 +40,9 @@ export async function readPhoto(asset: Photo, geminiModel?: string | null): Prom
   });
   if (!secureScanConfigured) return failed('Le service de lecture sécurisé est indisponible. La saisie manuelle reste disponible.');
   try {
+    onStage?.('preparation');
     const small = await shrink(asset.uri);
+    onStage?.('lecture');
     const res = await secureScan(small, requestId, geminiModel);
     const unnamed = res.items.filter(item => item.unnamed).length;
     return { ...res, engine: 'gemini', photo: { ...asset, scanRequestId: undefined },

@@ -16,4 +16,6 @@ status="$(curl -sS -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8789/
 test "$status" = 503
 status="$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Authorization: Bearer synthetic' -H 'X-Firebase-AppCheck: synthetic' http://127.0.0.1:8789/scan)"
 test "$status" = 503
+status="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8789/scan-credits)"
+test "$status" = 503
 echo "Local Worker health and disabled scan route verified."

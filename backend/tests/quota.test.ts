@@ -63,6 +63,19 @@ function scan(f: ReturnType<typeof fixture>, uid = user) {
   settle(f,s); finish(f,s);
   return r;
 }
+{
+  const f = fixture();
+  assert.deepEqual(f.p.remaining(user), { daily: 5, monthly: 20, dailyUsed: 0, monthlyUsed: 0 });
+  scan(f);
+  assert.deepEqual(f.p.remaining(user), { daily: 4, monthly: 19, dailyUsed: 1, monthlyUsed: 1 });
+  assert.deepEqual(f.p.remaining(other), { daily: 5, monthly: 20, dailyUsed: 0, monthlyUsed: 0 });
+  assert.deepEqual(f.p.remaining(user, true), { daily: null, monthly: null, dailyUsed: 1, monthlyUsed: 1 });
+  f.jump('2026-12-11T00:00:00Z');
+  assert.deepEqual(f.p.remaining(user), { daily: 5, monthly: 19, dailyUsed: 0, monthlyUsed: 1 });
+  f.jump('2027-01-01T00:00:00Z');
+  assert.deepEqual(f.p.remaining(user), { daily: 5, monthly: 20, dailyUsed: 0, monthlyUsed: 0 });
+  assert.equal(fixture({ SCAN_ENABLED: 'false' }).p.remaining(user), null);
+}
 for (const overrides of [
   { SCAN_ENABLED: 'false' }, { GLOBAL_DAILY_LIMIT: '0' }, { GLOBAL_MONTHLY_LIMIT: 'NaN' },
   { GLOBAL_CONCURRENT_LIMIT: '0' }, { GLOBAL_ADMISSIONS_PER_MINUTE: '0' }, { PROVIDER_LIMITS_JSON: '{}' },

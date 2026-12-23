@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import { createCreditsHandler } from '../src/credits-handler.ts';
+import type { QuotaEnv } from '../src/quota.ts';
+
+const env: QuotaEnv = { SCAN_ENABLED: 'true', PILOT_ENABLED: 'true', PILOT_UID: 'owner', GLOBAL_DAILY_LIMIT: '5', GLOBAL_MONTHLY_LIMIT: '20', GLOBAL_CONCURRENT_LIMIT: '1', GLOBAL_ADMISSIONS_PER_MINUTE: '4', PROVIDER_LIMITS_JSON: '{}' };
+let calls = 0;
+const quota = () => ({ async remaining(uid: string) { calls++; assert.equal(uid, 'owner'); return { daily: 3, monthly: 17 }; } });
+const request = new Request('https://example.test/scan-credits');
+const valid = createCreditsHandler(async () => ({ ok: true, uid: 'owner', appId: 'app' }));
+const unauthorized = createCreditsHandler(async () => ({ ok: false, status: 401, error: 'unauthorized' }));
+assert.equal((await unauthorized(request, env, quota)).status, 401);
+assert.equal(calls, 0);
+const other = createCreditsHandler(async () => ({ ok: true, uid: 'other', appId: 'app' }));
+assert.equal((await other(request, env, quota)).status, 403);
+assert.equal(calls, 0);
+const response = await valid(request, env, quota);
+assert.equal(response.status, 200);
+assert.equal(response.headers.get('Cache-Control'), 'no-store');
+assert.deepEqual(await response.json(), { daily: 3, monthly: 17 });
+assert.equal(calls, 1);
+assert.equal((await valid(new Request(request, { method: 'POST' }), env, quota)).status, 405);
+assert.equal((await valid(request, env, () => ({ async remaining() { throw Error('sensitive'); } }))).status, 503);
+console.log('Credits endpoint authentication and isolation passed.');

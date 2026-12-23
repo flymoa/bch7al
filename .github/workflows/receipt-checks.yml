@@ -18,5 +18,7 @@ jobs:
       - run: npx tsc --noEmit
       - run: npx expo lint
       - run: npm test
+      - run: node --experimental-strip-types backend/tests/quota.test.ts
+      - run: npx tsx backend/tests/credits.test.ts
       - run: npm run test:db-performance
       - run: npx tsx scripts/design-doc.ts --check

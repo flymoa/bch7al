@@ -6,10 +6,10 @@ function unavailable(): ScanResult {
   return { store: null, date: null, items: [], total: null, expected: null, rows: [], stamp: null,
     engine: 'gemini', warning: 'Le scan Gemini est disponible dans l’application Android.' };
 }
-export async function scanReceipt(_source: 'camera' | 'gallery' | 'photo', _geminiModel?: string | null): Promise<ScanResult | null> {
+export async function scanReceipt(_source: 'camera' | 'gallery' | 'photo', _geminiModel?: string | null, _onStage?: (stage: 'preparation' | 'lecture') => void): Promise<ScanResult | null> {
   return unavailable();
 }
-export async function readPhoto(_asset: Photo, _geminiModel?: string | null): Promise<ScanResult> {
+export async function readPhoto(_asset: Photo, _geminiModel?: string | null, _onStage?: (stage: 'preparation' | 'lecture') => void): Promise<ScanResult> {
   return unavailable();
 }
 

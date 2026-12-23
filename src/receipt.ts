@@ -28,6 +28,8 @@ export type ReceiptResult = {
   rows: string[];
   /** Droit de timbre (cash payment tax): kept on the trip, never a product. */
   stamp: number | null;
+  /** Explicitly printed receipt-level reduction, expressed as a positive amount. */
+  discount?: number | null;
   /** Financial anomalies that require a manual check, not invented corrections. */
   reviewWarnings?: string[];
 };

@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { pilotReady } from "./pilot";
 import { handleSecureScan } from "./scan-handler";
+import { handleCredits } from "./credits-handler";
 import { QuotaPolicy, quotaUserKey, isUnlimitedPilot, publicScanningEnabled, type QuotaEnv } from "./quota";
 
 interface Env extends QuotaEnv {
@@ -47,6 +48,9 @@ export class ScanQuota extends DurableObject<Env> {
   async finishScan(uid: string, requestId: string, lease: string) {
     return this.policy.finish(await quotaUserKey(uid), requestId, lease);
   }
+  async remaining(uid: string) {
+    return this.policy.remaining(await quotaUserKey(uid), isUnlimitedPilot(this.env, uid));
+  }
   async alarm() {
     const { more, hasData } = this.policy.cleanup();
     if (more || hasData) await this.ctx.storage.setAlarm(Date.now() + (more ? 60_000 : CLEANUP_INTERVAL));
@@ -57,6 +61,10 @@ export default {
     const path = new URL(request.url).pathname;
     if (request.method === "GET" && path === "/health")
       return Response.json({ status: "ok", scanning: pilotReady(env) }, { headers: { "Cache-Control": "no-store" } });
+    if (path === "/scan-credits") {
+      if (!pilotReady(env)) return Response.json({ error: 'scanner_disabled' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+      return handleCredits(request, env, () => env.SCAN_QUOTA.getByName(QUOTA_OBJECT_NAME));
+    }
     // Default configuration is closed; an explicitly configured pilot or opt-in multi-installation mode is required.
     if (path === "/scan") {
       if (!pilotReady(env)) return Response.json({ error: "scanner_disabled" }, { status: 503, headers: { "Cache-Control": "no-store" } });

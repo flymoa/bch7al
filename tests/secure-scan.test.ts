@@ -90,6 +90,10 @@ async function main() {
     return ++sends===1?Response.json({error:'unauthorized'},{status:401}):Response.json(body);
   });
   assert.deepEqual(await scan(image,id,GEMINI_MODELS[1]),body.receipt); assert.deepEqual(forces,[false,true]);
+  const discounted = createScanTransport(url, tokens, async () => Response.json({ receipt: { ...body.receipt, discount: 5 } }));
+  assert.equal((await discounted(image, id)).discount, 5);
+  const invalidDiscount = createScanTransport(url, tokens, async () => Response.json({ receipt: { ...body.receipt, discount: -5 } }));
+  await assert.rejects(invalidDiscount(image, id), e => e instanceof ScanTransportError && e.code === 'invalid_response');
   const network=createScanTransport(url,tokens,async()=>{throw Error('synthetic network error');});
   await assert.rejects(network(image,id),e=>e instanceof ScanTransportError && e.code==='network' && e.ambiguous);
   const disabled=createScanTransport(undefined,async()=>{throw Error('must not request tokens');});

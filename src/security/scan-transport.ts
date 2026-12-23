@@ -47,6 +47,7 @@ function readResult(data: unknown): ModelReceipt {
   const r = data.receipt;
   if (!strOrNull(r.store) || !strOrNull(r.date) || !numOrNull(r.total) || !numOrNull(r.expected) ||
       !numOrNull(r.stamp) || !Array.isArray(r.items) || !r.items.every(item) || !strings(r.rows) ||
+      (r.discount !== undefined && (!finite(r.discount) || r.discount < 0)) ||
       (r.reviewWarnings !== undefined && !strings(r.reviewWarnings)) ||
       typeof r.model !== 'string' || !models.includes(r.model)) throw new ScanTransportError('invalid_response', true);
   // Do not let any arbitrary properties on a response overwrite photo/engine.
@@ -57,7 +58,8 @@ function readResult(data: unknown): ModelReceipt {
       ...(i.rawName === undefined ? {} : { rawName: i.rawName }),
       ...(i.productCode === undefined ? {} : { productCode: i.productCode }),
       ...(i.unnamed === undefined ? {} : { unnamed: i.unnamed }) })),
-    rows: r.rows, model: r.model, ...(r.reviewWarnings === undefined ? {} : { reviewWarnings: r.reviewWarnings })
+    rows: r.rows, model: r.model, ...(r.reviewWarnings === undefined ? {} : { reviewWarnings: r.reviewWarnings }),
+    ...(r.discount === undefined ? {} : { discount: r.discount as number })
   };
 }
 const safeCodes = new Set(['unauthorized','security_unavailable','scanner_disabled','user_daily_limit',

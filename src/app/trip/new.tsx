@@ -6,14 +6,14 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { productSearchUrl } from '@/product-search';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ScrollViewInstance, TextInputInstance } from 'react-native';
 import { Alert } from '@/alert';
 import { Icon } from '@/components/icon';
 import { DateSheet } from '@/components/calendar';
-import { Pop } from '@/components/motion';
+import { Pop, useReducedMotion } from '@/components/motion';
 import { showToast } from '@/components/toast';
-import { Button, CheckChip, Field, Group, IconButton, Notice, Pill, PriceChip, Screen, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
+import { Button, CheckChip, Field, Group, IconButton, Pill, PriceChip, Screen, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
 import { addAlias, findProduct, getPref, getTrip, listProducts, listStores, saveTrip, setPref, type ProductRow } from '@/db';
 import { addDays, cleanName, closestName, dh, hasArabicLetters, longDate, money, parseNumber, perUnit, plural, productConflict, productKey, qty as fmtQty, qtyLabel, todayIso, verdict } from '@/format';
 import { readPhoto, scanAvailable, scanReceipt, type Photo, type ScanResult } from '@/scan';
@@ -45,8 +45,37 @@ const isMeasured = (unit: string) => unit === 'kg' || unit === 'L';
 const stepFor = (unit: string) => (isMeasured(unit) ? 0.25 : 1);
 const smallUnit = (unit: string) => (unit === 'L' ? 'mL' : 'g');
 
+function ScanProgress({ visible, stage }: { visible: boolean; stage: 'preparation' | 'lecture' | 'verification' }) {
+  const reduce = useReducedMotion();
+  const movement = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!visible || reduce) { movement.stopAnimation(); movement.setValue(0); return; }
+    const animation = Animated.loop(Animated.sequence([
+      Animated.timing(movement, { toValue: 1, duration: 1400, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      Animated.timing(movement, { toValue: 0, duration: 1400, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+    ]));
+    animation.start();
+    return () => { animation.stop(); movement.setValue(0); };
+  }, [visible, reduce, movement]);
+  const steps = ['Préparation de la photo', 'Lecture du ticket', 'Vérification des articles'];
+  const active = stage === 'preparation' ? 0 : stage === 'lecture' ? 1 : 2;
+  return <Modal visible={visible} animationType="fade" onRequestClose={() => {}}>
+    <View style={st.fullScan} accessibilityViewIsModal>
+      <Animated.View style={{ transform: [{ translateY: movement.interpolate({ inputRange: [0, 1], outputRange: [0, -9] }) }] }}>
+        <Image source={require('../../../assets/scan-illustration.png')} style={st.fullScanImage} resizeMode="contain" accessibilityIgnoresInvertColors />
+      </Animated.View>
+      <Text style={t.name}>Lecture de ton ticket</Text>
+      <View accessibilityLiveRegion="polite" style={st.fullScanSteps}>
+        {steps.map((label, index) => <Text key={label} style={[t.body, { color: index === active ? colors.primary : colors.muted }]}>{index < active ? '✓' : index === active ? '●' : '○'}  {label}{index === active ? '…' : ''}</Text>)}
+      </View>
+      <Text style={t.meta}>Cela peut prendre un moment. Tu pourras vérifier les articles ensuite.</Text>
+    </View>
+  </Modal>;
+}
+
 export default function TripForm() {
-  useTheme();
+  const { scheme } = useTheme();
+  const reduceMotion = useReducedMotion();
   const db = useSQLiteContext();
   const params = useLocalSearchParams<{ id?: string; scan?: string }>();
   const editId = params.id ? Number(params.id) : undefined;
@@ -61,8 +90,12 @@ export default function TripForm() {
   const [lookupBusy, setLookupBusy] = useState(false);
   /** Droit de timbre: a tax on cash payments, kept on the trip, never a product. */
   const [stampText, setStampText] = useState('');
+  const [discountText, setDiscountText] = useState('');
+  const [stampPrompt, setStampPrompt] = useState(false);
   const stampValue = parseNumber(stampText);
   const stamp = stampValue > 0 ? Math.round(stampValue * 100) / 100 : 0;
+  const discountValue = parseNumber(discountText);
+  const discount = discountValue > 0 ? Math.round(discountValue * 100) / 100 : 0;
   const stampRef = useRef<TextInputInstance>(null);
   const stampY = useRef(0);
   const [name, setName] = useState('');
@@ -76,6 +109,7 @@ export default function TripForm() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [scanStage, setScanStage] = useState<'preparation' | 'lecture' | 'verification' | null>(null);
   const [scan, setScan] = useState<ScanState | null>(null);
   const [scanRows, setScanRows] = useState<string[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -100,6 +134,7 @@ export default function TripForm() {
         setStore(existing.trip.store);
         setDate(existing.trip.date);
         setStampText(existing.trip.stamp ? money(existing.trip.stamp) : '');
+        setDiscountText(existing.trip.discount ? money(existing.trip.discount) : '');
         // Editing: comparing with "last time" would include this very trip, so it is not shown.
         setItems(existing.items.map((it) => ({ id: nextLineId++, name: it.name, unit: it.unit, qty: it.qty, unitPrice: it.unit_price, last: null, known: true, promo: !!it.promo })));
       } else {
@@ -263,7 +298,7 @@ export default function TripForm() {
     } finally { setLookupBusy(false); }
   };
 
-  const total = items.reduce((sum, it) => sum + it.qty * it.unitPrice, 0) + stamp;
+  const total = items.reduce((sum, it) => sum + it.qty * it.unitPrice, 0) + stamp - discount;
 
   /** Fills the basket from a scan result (replacing an earlier scan's lines on retry). */
   const applyScan = async (res: ScanResult) => {
@@ -330,25 +365,17 @@ export default function TripForm() {
     }
     setItems((cur) => [...cur.filter((x) => !x.scanned), ...lines.map((l) => ({ ...l, id: nextLineId++ }))]);
     setStampText(res.stamp ? money(res.stamp) : '');
+    setDiscountText(res.discount ? money(res.discount) : '');
     // Not read on the ticket: never guessed, the user is asked.
     if (!res.stamp && res.items.length > 0) {
-      Alert.alert('T2ked wach droit de timbre kayn ?', undefined, [
-        { text: 'La', style: 'cancel', onPress: () => showToast('Wakha') },
-        {
-          text: 'Iyeh',
-          onPress: () => {
-            scrollRef.current?.scrollTo({ y: Math.max(0, stampY.current - space.lg), animated: true });
-            setTimeout(() => stampRef.current?.focus(), 300);
-          },
-        },
-      ]);
+      setStampPrompt(true);
     }
     const products_ = res.items;
     const units = products_.reduce((n, i) => n + (i.unit === 'pièce' && Number.isInteger(i.qty) ? i.qty : 1), 0);
     setScan({
       count: products_.length,
       total: res.total,
-      lines: res.items.reduce((a, i) => a + i.qty * i.unitPrice, 0) + (res.stamp ?? 0),
+      lines: res.items.reduce((a, i) => a + i.qty * i.unitPrice, 0) + (res.stamp ?? 0) - (res.discount ?? 0),
       missing: res.expected !== null && res.expected > units ? res.expected - units : 0,
       unnamed: res.items.filter((i) => i.unnamed).length,
       warning: res.warning,
@@ -363,10 +390,12 @@ export default function TripForm() {
     setError('');
     setLookup(null);
     setScanning(true);
+    setScanStage(null);
     try {
       const model = await getPref(db, 'geminiModel');
-      const res = source === 'retry' ? (lastPhoto.current ? await readPhoto(lastPhoto.current, model) : null) : await scanReceipt(source, model);
+      const res = source === 'retry' ? (lastPhoto.current ? await readPhoto(lastPhoto.current, model, setScanStage) : null) : await scanReceipt(source, model, setScanStage);
       if (!res) return;
+      setScanStage('verification');
       if (res.photo) lastPhoto.current = res.photo;
       if (res.model && res.model !== model) await setPref(db, 'geminiModel', res.model);
       await applyScan(res);
@@ -394,11 +423,12 @@ export default function TripForm() {
     if (items.length === 0) return setError('Ajoute au moins un article.');
     if (items.some((it) => it.unnamed)) return setError('Écris le nom des articles marqués « Nom à écrire » (bouton Modifier).');
     if (stampText.trim() && !(stampValue >= 0)) return setError('Le droit de timbre doit être un montant, ex. 0,25.');
+    if ((discountText.trim() && !(discountValue >= 0)) || total < 0) return setError('Vérifie le montant de la remise.');
     if (productKey(name) || price.trim()) return setError("Un article est en cours de saisie. Touche + pour l'ajouter, ou efface-le.");
     setSaving(true);
     try {
       await setPref(db, 'lastStore', cleanName(store));
-      await saveTrip(db, { id: editId, store, date, stamp, items: items.map((it) => ({ name: it.name, unit: it.unit, qty: it.qty, unitPrice: it.unitPrice, promo: it.promo, normalizeFrom: it.normalizeFrom, confirmedReceiptAlias: it.confirmedReceiptAlias })) });
+      await saveTrip(db, { id: editId, store, date, stamp, discount, items: items.map((it) => ({ name: it.name, unit: it.unit, qty: it.qty, unitPrice: it.unitPrice, promo: it.promo, normalizeFrom: it.normalizeFrom, confirmedReceiptAlias: it.confirmedReceiptAlias })) });
       for (const it of items) {
         if (!it.raw || it.normalizeFrom) continue; // the transactional rename already preserves the original alias
         // Remembering a spelling is a bonus: the trip is already saved if this fails.
@@ -468,11 +498,10 @@ export default function TripForm() {
             </View>
           ) : null}
 
-          {scanning ? <Notice icon="scan" text="Je lis le ticket… (5 à 15 secondes)" /> : null}
-
           {scan && !scanning ? (
             scan.failed ? (
               <View style={st.failCard} accessibilityLiveRegion="polite">
+                <Image source={require('../../../assets/scan-illustration.png')} style={st.scanIllustration} resizeMode="contain" accessibilityIgnoresInvertColors />
                 <View style={st.failHead}>
                   <Icon name="offline" color={colors.ink} />
                   <Text style={[t.name, ui.flex]}>Ticket non lu</Text>
@@ -674,6 +703,10 @@ export default function TripForm() {
             />
             {stampText ? <IconButton icon="delete" label="Retirer le droit de timbre (payé par carte)" tone="danger" onPress={() => setStampText('')} /> : null}
           </View>
+          <View style={st.stampRow}>
+            <View style={ui.flex}><Text style={t.name}>Remise</Text><Text style={t.meta}>Montant déduit du total</Text></View>
+            <Field accessibilityLabel="Remise en dirhams" value={discountText} onChangeText={(v) => { setDiscountText(v); setError(''); }} placeholder="0,00" keyboardType="decimal-pad" style={st.stampField} />
+          </View>
         </ScrollView>
 
         <View style={st.footer}>
@@ -685,6 +718,20 @@ export default function TripForm() {
         </View>
       </KeyboardAvoidingView>
       <DateSheet visible={calendarOpen} value={date} onClose={() => setCalendarOpen(false)} onPick={setDate} />
+      <Modal visible={stampPrompt && !scanning} transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={() => setStampPrompt(false)}>
+        <ScrollView style={st.stampOverlay} contentContainerStyle={st.stampOverlayContent}>
+          <View style={st.stampPopup} accessibilityViewIsModal>
+            <Image source={require('../../../assets/stamp-question.png')} style={st.stampImage} resizeMode="contain" accessibilityIgnoresInvertColors />
+            <View style={[st.stampDialog, scheme === 'light' && st.stampDialogWarm]}>
+              <Text accessibilityRole="header" style={st.stampTitle}>Un timbre sur ton ticket ?</Text>
+              <Text style={st.stampDescription}>Si un droit de timbre est indiqué, ajoute son montant.</Text>
+              <Button compact label="Ajouter le timbre" onPress={() => { setStampPrompt(false); setTimeout(() => { scrollRef.current?.scrollTo({ y: Math.max(0, stampY.current - space.lg), animated: true }); stampRef.current?.focus(); }, 350); }} />
+              <Button compact label="Continuer sans timbre" kind="outline" onPress={() => setStampPrompt(false)} />
+            </View>
+          </View>
+        </ScrollView>
+      </Modal>
+      <ScanProgress visible={scanning && scanStage !== null} stage={scanStage ?? 'preparation'} />
     </Screen>
   );
 }
@@ -702,6 +749,18 @@ const st = sheet(() => ({
   dateHint: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   scanCard: { backgroundColor: colors.primaryContainer, ...bubble('lg'), padding: space.lg, gap: space.sm },
+  fullScan: { flex: 1, backgroundColor: colors.surfaceContainer, padding: space.xl, gap: space.lg, alignItems: 'center', justifyContent: 'center' },
+  fullScanImage: { width: 240, height: 240 },
+  stampOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
+  stampOverlayContent: { flexGrow: 1, justifyContent: 'center', padding: space.xl },
+  stampPopup: { width: '100%', maxWidth: 360, alignSelf: 'center' },
+  stampDialog: { backgroundColor: colors.surface, borderRadius: 28, padding: space.xl, paddingTop: 62, gap: space.md },
+  stampDialogWarm: { backgroundColor: '#FFF9F0' },
+  stampImage: { width: 180, height: 180, alignSelf: 'center', marginBottom: -62, zIndex: 1 },
+  stampTitle: { ...text('title'), color: colors.ink, textAlign: 'center', fontSize: 21, lineHeight: 27 },
+  stampDescription: { ...text('body'), color: colors.ink, textAlign: 'center' },
+  fullScanSteps: { alignSelf: 'stretch', gap: space.md, paddingHorizontal: space.lg },
+  scanIllustration: { width: 132, height: 132, alignSelf: 'center' },
   scanHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   scanText: { flex: 1, ...text('title'), color: colors.onPrimaryContainer },
   fallback: { flexDirection: 'row', alignItems: 'center', gap: space.sm },

@@ -12,7 +12,7 @@ import { FirebaseSecurityDiagnostic, firebaseDiagnosticEnabled } from '@/compone
 import { Icon, type IconName } from '@/components/icon';
 import { Button, Field, Pill, Screen, TopBar, t } from '@/components/ui';
 import { counts, exportCsv, getPref, importCsv, schemaInfo, setPref as savePref } from '@/db';
-import { secureScanConfigured } from '@/security/secure-scan';
+import { getScanCredits, secureScanConfigured, type ScanCredits } from '@/security/secure-scan';
 import { mergeCheckpointFile } from '@/merge-backup';
 import { longDate, money, parseNumber, plural, todayIso } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
@@ -44,6 +44,7 @@ export default function Settings() {
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [hasMergeBackup, setHasMergeBackup] = useState(false);
   const [schema, setSchema] = useState<{ version: number; ok: boolean } | null>(null);
+  const [credits, setCredits] = useState<ScanCredits | null>(null);
 
   const readBudget = useCallback(() => getPref(db, 'budget').then((v) => {
     const txt = v ? money(Number(v)).replace(',00', '') : '';
@@ -87,6 +88,10 @@ export default function Settings() {
   useFocusEffect(
     useCallback(() => {
       refresh();
+      let active = true;
+      setCredits(null);
+      void getScanCredits().then(value => { if (active) setCredits(value); }).catch(() => {});
+      return () => { active = false; };
     }, [refresh]),
   );
 
@@ -209,9 +214,25 @@ export default function Settings() {
         </Section>
 
         <Section icon="scan" title="Lecture des tickets (Gemini)">
-          <Text style={t.body}>Lis tes tickets en arabe et en français. Une connexion internet est nécessaire ; aucune clé API à saisir.</Text>
-          <Text style={t.meta}>5 scans par jour · 20 par mois. Les photos sont envoyées à Google pour la lecture ; avec la formule gratuite, Google peut les utiliser pour améliorer ses services.</Text>
-          <Text style={st.status}>{secureScanConfigured ? 'Lecture sécurisée configurée' : 'Lecture sécurisée indisponible'}</Text>
+          <View style={st.creditNumbers}>
+            <Text style={st.status}>{credits?.daily === null ? 'Tes scans effectués' : 'Tes scans restants'}</Text>
+            {credits ? <>
+              <View style={st.scanCards}>
+                {([
+                  { label: 'Aujourd’hui', remaining: credits.daily, used: credits.dailyUsed },
+                  { label: 'Ce mois', remaining: credits.monthly, used: credits.monthlyUsed },
+                ] as const).map(({ label, remaining, used }) => (
+                  <View key={label} style={st.scanCard} accessible accessibilityLabel={`${label} : ${remaining === null ? used === undefined ? 'données indisponibles' : `${used} scans effectués` : `${remaining} scans restants`}`}>
+                    <Text style={st.scanLabel}>{label}</Text>
+                    <Text style={st.scanNumber}>{remaining === null ? used ?? '—' : remaining}</Text>
+                    <Text style={st.scanLabel}>{remaining === null ? 'scans effectués' : 'scans restants'}</Text>
+                  </View>
+                ))}
+              </View>
+              {credits.daily === null ? <Text style={t.meta}>Sans limite personnelle</Text> : null}
+            </> : <Text style={t.meta}>{secureScanConfigured ? 'Solde indisponible pour le moment' : 'Lecture sécurisée indisponible'}</Text>}
+          </View>
+          <Text style={t.meta}>Les limites du service restent applicables. Les photos sont envoyées à Google pour la lecture ; avec la formule gratuite, Google peut les utiliser pour améliorer ses services.</Text>
         </Section>
 
         {firebaseDiagnosticEnabled ? (
@@ -236,6 +257,11 @@ export default function Settings() {
 const st = sheet(() => ({
   content: { paddingHorizontal: size.screen, paddingBottom: space.section, gap: space.md },
   card: { backgroundColor: colors.surfaceContainer, borderRadius: radius.card, padding: space.xl, gap: space.md },
+  creditNumbers: { gap: space.sm },
+  scanCards: { flexDirection: 'row', gap: space.sm },
+  scanCard: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.hero, borderRadius: radius.card, paddingVertical: space.md, paddingHorizontal: space.xs },
+  scanLabel: { ...text('bodySm'), color: colors.onHeroMuted, textAlign: 'center' },
+  scanNumber: { ...text('headlineSm'), color: colors.onHero },
   cardHead: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingBottom: space.sm, borderBottomWidth: 1, borderBottomColor: colors.line },
   title: { ...text('title'), color: colors.ink, flexShrink: 1 },
   counts: { flexDirection: 'row', gap: space.sm },

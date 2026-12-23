@@ -65,9 +65,7 @@ export default function RootLayout() {
 
   if (!fontsReady) return <View style={{ flex: 1, backgroundColor: brand.night }} />;
 
-  // Primary destinations are route replacements, not forward navigation. A native
-  // crossfade composites both full screens (including their own bottom bars) and
-  // can expose the navigator underneath, especially in dark mode. Switch atomically.
+  // The tab content animates independently so the bottom bar does not crossfade.
   const tab = { animation: 'none' as const };
   return (
     <MotionContext.Provider value={motionPref}>

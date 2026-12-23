@@ -1,0 +1,32 @@
+{
+  "name": "bch7al-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-18",
+  "keep_vars": true,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SCAN_QUOTA",
+        "class_name": "ScanQuota"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "ScanQuota"
+      ]
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": false
+    },
+    "traces": {
+      "enabled": false
+    }
+  }
+}

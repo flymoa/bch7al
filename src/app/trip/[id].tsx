@@ -122,6 +122,7 @@ export default function TripDetail() {
               price={money(trip.stamp)}
             />
           ) : null}
+          {trip.discount > 0 ? <Row label={`Remise ${money(trip.discount)} dirhams`} leading={<Tile text="Remise" />} title="Remise" meta="déduite du total" price={`−${money(trip.discount)}`} /> : null}
         </Group>
         <View style={st.actions}>
           <Button label="Modifier" icon="edit" kind="tonal" style={st.flex} onPress={() => router.push(`/trip/new?id=${trip.id}`)} />

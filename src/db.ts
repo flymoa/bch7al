@@ -9,7 +9,7 @@ export type { StorePrice } from './pricing';
 export type Db = SQLiteDatabase;
 
 /** total includes the stamp duty; n counts products only. */
-export type TripRow = { id: number; date: string; store: string; total: number; n: number; stamp: number };
+export type TripRow = { id: number; date: string; store: string; total: number; n: number; stamp: number; discount: number };
 export type ItemRow = { id: number; product_id: number; name: string; unit: string; qty: number; unit_price: number; promo: number };
 export type ProductRow = { id: number; name: string; unit: string; n: number; last_price: number | null; prev_price: number | null; avg_price: number | null };
 export type HistoryRow = { date: string; store: string; unit_price: number; qty: number; promo: number };
@@ -21,13 +21,13 @@ export type NewItem = { name: string; unit: string; qty: number; unitPrice: numb
   confirmedReceiptAlias?: string;
 };
 /** stamp: droit de timbre paid in cash — a tax on the trip, never a product. */
-export type NewTrip = { id?: number; store: string; date: string; items: NewItem[]; stamp?: number };
+export type NewTrip = { id?: number; store: string; date: string; items: NewItem[]; stamp?: number; discount?: number };
 
 /** Products named like this were the stamp duty saved as a line before v6. */
 const STAMP_NAME = /t[il1]mbre/i;
 const STAMP_LABEL = 'Droit de timbre';
 
-const DATABASE_VERSION = 6;
+const DATABASE_VERSION = 7;
 
 export async function migrate(db: Db): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
@@ -110,7 +110,13 @@ export async function migrate(db: Db): Promise<void> {
     version = 6;
     await db.execAsync(`PRAGMA user_version = 6`);
   }
+  if (version === 6) await discountColumn(db);
   await db.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
+}
+
+async function discountColumn(db: Db): Promise<void> {
+  const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(trips)');
+  if (cols.length > 0 && !cols.some(c => c.name === 'discount')) await db.execAsync('ALTER TABLE trips ADD COLUMN discount REAL NOT NULL DEFAULT 0;');
 }
 
 async function stampColumn(db: Db): Promise<void> {
@@ -191,6 +197,7 @@ export async function ensureSchema(db: Db): Promise<void> {
     CREATE INDEX IF NOT EXISTS aliases_product ON aliases(product_id);
   `);
   await stampColumn(db);
+  await discountColumn(db);
 }
 
 /** Runs on every open: SQLite only enforces foreign keys when asked to. */
@@ -205,7 +212,8 @@ export async function schemaInfo(db: Db): Promise<{ version: number; ok: boolean
   const v = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const t = await db.getFirstAsync<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'aliases'");
   const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(items)', []);
-  return { version: v?.user_version ?? 0, ok: !!t?.n && cols.some((c) => c.name === 'promo') };
+  const tripCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(trips)', []);
+  return { version: v?.user_version ?? 0, ok: !!t?.n && cols.some((c) => c.name === 'promo') && tripCols.some((c) => c.name === 'discount') };
 }
 
 // ---------- stores & products ----------
@@ -443,8 +451,8 @@ export async function recentPrices(db: Db, per = 8, ids?: number[]): Promise<Rec
 // ---------- trips ----------
 
 const TRIP_SELECT = `
-  SELECT t.id, t.date, s.name AS store, t.stamp,
-    COALESCE(SUM(i.qty * i.unit_price), 0) + t.stamp AS total, COUNT(i.id) AS n
+  SELECT t.id, t.date, s.name AS store, t.stamp, t.discount,
+    COALESCE(SUM(i.qty * i.unit_price), 0) + t.stamp - t.discount AS total, COUNT(i.id) AS n
   FROM trips t JOIN stores s ON s.id = t.store_id LEFT JOIN items i ON i.trip_id = t.id`;
 
 export async function listTrips(db: Db, month?: string, limit = 1000): Promise<TripRow[]> {
@@ -465,7 +473,7 @@ export async function listMonths(db: Db): Promise<string[]> {
 export async function monthSummary(db: Db, month: string): Promise<MonthSummary> {
   const row = await db.getFirstAsync<MonthSummary>(
     `SELECT COUNT(DISTINCT t.id) AS trips,
-       COALESCE(SUM(i.qty * i.unit_price), 0) + (SELECT COALESCE(SUM(stamp), 0) FROM trips WHERE substr(date, 1, 7) = ?1) AS total,
+       COALESCE(SUM(i.qty * i.unit_price), 0) + (SELECT COALESCE(SUM(stamp - discount), 0) FROM trips WHERE substr(date, 1, 7) = ?1) AS total,
        COUNT(i.id) AS items
      FROM trips t LEFT JOIN items i ON i.trip_id = t.id WHERE substr(t.date, 1, 7) = ?1`,
     [month],
@@ -537,10 +545,10 @@ async function writeTrip(db: Db, trip: NewTrip): Promise<number> {
   const sid = await storeId(db, trip.store);
   let id = trip.id;
   if (id) {
-    await db.runAsync('UPDATE trips SET store_id = ?, date = ?, stamp = ? WHERE id = ?', [sid, trip.date, stampOf(trip), id]);
+    await db.runAsync('UPDATE trips SET store_id = ?, date = ?, stamp = ?, discount = ? WHERE id = ?', [sid, trip.date, stampOf(trip), trip.discount ?? 0, id]);
     await db.runAsync('DELETE FROM items WHERE trip_id = ?', [id]);
   } else {
-    const res = await db.runAsync('INSERT INTO trips (store_id, date, stamp) VALUES (?, ?, ?)', [sid, trip.date, stampOf(trip)]);
+    const res = await db.runAsync('INSERT INTO trips (store_id, date, stamp, discount) VALUES (?, ?, ?, ?)', [sid, trip.date, stampOf(trip), trip.discount ?? 0]);
     id = res.lastInsertRowId;
   }
   for (const it of trip.items) {
@@ -566,6 +574,7 @@ export async function saveTrip(db: Db, trip: NewTrip): Promise<number> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(trip.date)) throw new Error('Date invalide');
   if (trip.items.length === 0) throw new Error('Aucun article');
   if (!((trip.stamp ?? 0) >= 0)) throw new Error('Droit de timbre invalide');
+  if (!Number.isFinite(trip.discount ?? 0) || (trip.discount ?? 0) < 0 || (trip.discount ?? 0) > trip.items.reduce((sum, i) => sum + i.qty * i.unitPrice, 0) + (trip.stamp ?? 0)) throw new Error('Remise invalide');
   for (const it of trip.items) {
     if (!productKey(it.name) || !(it.qty > 0) || !(it.unitPrice >= 0)) throw new Error('Article invalide : ' + it.name);
   }
@@ -588,6 +597,7 @@ export async function deleteTrip(db: Db, id: number): Promise<void> {
 
 const LIST_MARK = '#liste';
 const BUDGET_MARK = '#budget';
+const DISCOUNT_MARK = '#remise';
 const ALIAS_MARK = '#alias';
 
 export const CSV_HEADER = ['date', 'magasin', 'produit', 'unite', 'quantite', 'prix_unitaire', 'total'];
@@ -609,6 +619,8 @@ export async function exportCsv(db: Db): Promise<{ csv: string; rows: number }> 
     [],
   );
   for (const t of stamps) out.push([t.date, t.store, STAMP_LABEL, 'pièce', 1, t.stamp, t.stamp, 0, t.id]);
+  const discounts = await db.getAllAsync<{ id: number; discount: number }>('SELECT id, discount FROM trips WHERE discount > 0', []);
+  for (const d of discounts) out.push([DISCOUNT_MARK, '', '', '', '', d.discount, '', '', d.id]);
   // Other spellings ride along too, so a restore keeps the receipt links.
   const aliases = await db.getAllAsync<{ key: string; name: string }>('SELECT a.key, p.name FROM aliases a JOIN products p ON p.id = a.product_id ORDER BY a.key', []);
   for (const a of aliases) out.push([ALIAS_MARK, '', a.name, a.key, '', '', '', '', '']);
@@ -638,6 +650,7 @@ export async function importCsv(db: Db, text: string, onProgress?: (done: number
   const cTrip = head.indexOf('course');
   const cPromo = head.indexOf('promo');
   const aliases: { name: string; key: string }[] = [];
+  const discounts = new Map<string, number>();
 
   const trips = new Map<string, NewTrip>();
   const list: { name: string; done: boolean }[] = [];
@@ -647,6 +660,13 @@ export async function importCsv(db: Db, text: string, onProgress?: (done: number
   rows.slice(1).forEach((r, idx) => {
     const line = idx + 2;
     const mark = (r[cDate] ?? '').trim();
+    if (mark === DISCOUNT_MARK) {
+      const id = cTrip >= 0 ? (r[cTrip] ?? '').trim() : '';
+      const value = parseNumber(r[cPrice] ?? '');
+      if (!id || !Number.isFinite(value) || value <= 0 || discounts.has(id)) throw new Error('Remise invalide ligne ' + line);
+      discounts.set(id, value);
+      return;
+    }
     if (mark === LIST_MARK) {
       listIncluded = true;
       if (productKey(r[cName] ?? '')) list.push({ name: cleanName(r[cName]), done: (r[cQty] ?? '').trim() === '1' });
@@ -682,6 +702,11 @@ export async function importCsv(db: Db, text: string, onProgress?: (done: number
   });
   // A metadata-only or truncated export cannot silently erase recorded purchases.
   if (!trips.size) throw new Error('Aucune course dans la sauvegarde.');
+  for (const [id, discount] of discounts) {
+    const trip = trips.get('id:' + id);
+    if (!trip || discount > trip.items.reduce((sum, item) => sum + item.qty * item.unitPrice, 0)) throw new Error('Remise sans course valide');
+    trip.discount = discount;
+  }
 
   await db.withTransactionAsync(async () => {
     await db.runAsync('DELETE FROM items', []);
@@ -707,7 +732,7 @@ export async function importCsv(db: Db, text: string, onProgress?: (done: number
       const sk = productKey(trip.store);
       let sid = storeIds.get(sk);
       if (sid === undefined) { sid = await storeId(db, trip.store); storeIds.set(sk, sid); }
-      const inserted = await db.runAsync('INSERT INTO trips (store_id, date, stamp) VALUES (?,?,?)', [sid, trip.date, stampOf(trip)]);
+      const inserted = await db.runAsync('INSERT INTO trips (store_id, date, stamp, discount) VALUES (?,?,?,?)', [sid, trip.date, stampOf(trip), trip.discount ?? 0]);
       for (const it of trip.items) {
         if (STAMP_NAME.test(it.name)) continue;
         const pk = JSON.stringify([productKey(it.name), it.unit]);
@@ -782,8 +807,8 @@ export async function monthStats(db: Db, month: string): Promise<MonthStats> {
   const sum = await monthSummary(db, month);
   const prev = await monthSummary(db, prevMonth(month));
   const byStore = await db.getAllAsync<StoreSpend>(
-    `SELECT s.name AS store, SUM(i.qty * i.unit_price) AS total, COUNT(DISTINCT t.id) AS trips
-     FROM items i JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id
+    `SELECT s.name AS store, SUM(COALESCE((SELECT SUM(i.qty * i.unit_price) FROM items i WHERE i.trip_id = t.id), 0) + t.stamp - t.discount) AS total, COUNT(t.id) AS trips
+     FROM trips t JOIN stores s ON s.id = t.store_id
      WHERE t.date >= ?1 || '-01' AND t.date < ?1 || '-32' GROUP BY s.id ORDER BY total DESC`,
     [month],
   );
@@ -846,8 +871,8 @@ export async function tripVerdicts(db: Db, tripId: number): Promise<Record<numbe
 /** Money spent in each week of a month: days 1–7, 8–14, 15–21, 22 to the end. */
 export async function weekSpend(db: Db, month: string): Promise<number[]> {
   const rows = await db.getAllAsync<{ w: number; total: number }>(
-    `SELECT MIN(3, (CAST(substr(t.date, 9, 2) AS INTEGER) - 1) / 7) AS w, SUM(i.qty * i.unit_price) AS total
-     FROM items i JOIN trips t ON t.id = i.trip_id WHERE substr(t.date, 1, 7) = ? GROUP BY w`,
+    `SELECT MIN(3, (CAST(substr(t.date, 9, 2) AS INTEGER) - 1) / 7) AS w, SUM(COALESCE((SELECT SUM(i.qty * i.unit_price) FROM items i WHERE i.trip_id = t.id), 0) + t.stamp - t.discount) AS total
+     FROM trips t WHERE substr(t.date, 1, 7) = ? GROUP BY w`,
     [month],
   );
   const weeks = [0, 0, 0, 0];
