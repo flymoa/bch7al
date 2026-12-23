@@ -6,7 +6,8 @@ const configured = process.env.EXPO_PUBLIC_BCH7AL_SCAN_URL;
 export const secureScanConfigured = !!scanEndpoint(configured);
 export const secureScan = createScanTransport(configured, getFirebaseSecurityTokens);
 
-export async function getScanCredits(): Promise<{ daily: number | null; monthly: number | null }> {
+export type ScanCredits = { daily: number | null; monthly: number | null; dailyUsed?: number; monthlyUsed?: number };
+export async function getScanCredits(): Promise<ScanCredits> {
   const endpoint = scanEndpoint(configured);
   if (!endpoint) throw new Error('unavailable');
   const auth = await getFirebaseSecurityTokens(false);
@@ -21,6 +22,8 @@ export async function getScanCredits(): Promise<{ daily: number | null; monthly:
     const data = await res.json();
     const valid = (x: unknown) => x === null || (typeof x === 'number' && Number.isInteger(x) && x >= 0);
     if (!data || !valid(data.daily) || !valid(data.monthly)) throw new Error('unavailable');
-    return { daily: data.daily, monthly: data.monthly };
+    const validUsed = (x: unknown) => x === undefined || (typeof x === 'number' && Number.isInteger(x) && x >= 0);
+    if (!validUsed(data.dailyUsed) || !validUsed(data.monthlyUsed)) throw new Error('unavailable');
+    return { daily: data.daily, monthly: data.monthly, dailyUsed: data.dailyUsed, monthlyUsed: data.monthlyUsed };
   } finally { clearTimeout(timeout); }
 }

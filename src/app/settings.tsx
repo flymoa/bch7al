@@ -5,14 +5,14 @@ import { File, Paths } from 'expo-file-system';
 import { useFocusEffect } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Alert } from '@/alert';
 import { Mark } from '@/components/brand';
 import { FirebaseSecurityDiagnostic, firebaseDiagnosticEnabled } from '@/components/firebase-security-diagnostic';
 import { Icon, type IconName } from '@/components/icon';
 import { Button, Field, Pill, Screen, TopBar, t } from '@/components/ui';
 import { counts, exportCsv, getPref, importCsv, schemaInfo, setPref as savePref } from '@/db';
-import { getScanCredits, secureScanConfigured } from '@/security/secure-scan';
+import { getScanCredits, secureScanConfigured, type ScanCredits } from '@/security/secure-scan';
 import { mergeCheckpointFile } from '@/merge-backup';
 import { longDate, money, parseNumber, plural, todayIso } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
@@ -44,7 +44,7 @@ export default function Settings() {
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [hasMergeBackup, setHasMergeBackup] = useState(false);
   const [schema, setSchema] = useState<{ version: number; ok: boolean } | null>(null);
-  const [credits, setCredits] = useState<{ daily: number | null; monthly: number | null } | null>(null);
+  const [credits, setCredits] = useState<ScanCredits | null>(null);
 
   const readBudget = useCallback(() => getPref(db, 'budget').then((v) => {
     const txt = v ? money(Number(v)).replace(',00', '') : '';
@@ -214,12 +214,12 @@ export default function Settings() {
         </Section>
 
         <Section icon="scan" title="Lecture des tickets (Gemini)">
-          <View style={st.creditsRow}>
-            <Image source={require('../../assets/stamp-illustration.png')} style={st.creditsImage} resizeMode="contain" />
-            <View style={st.creditNumbers}>
-              <Text style={st.status}>Tes scans restants</Text>
-              {credits ? <Text style={t.body}>{credits.daily === null ? 'Sans limite personnelle' : `${credits.daily} aujourd’hui · ${credits.monthly} ce mois`}</Text> : <Text style={t.meta}>{secureScanConfigured ? 'Solde indisponible pour le moment' : 'Lecture sécurisée indisponible'}</Text>}
-            </View>
+          <View style={st.creditNumbers}>
+            <Text style={st.status}>Tes scans</Text>
+            {credits ? <>
+              {credits.dailyUsed !== undefined && credits.monthlyUsed !== undefined ? <Text style={t.body}>{credits.dailyUsed} aujourd’hui · {credits.monthlyUsed} ce mois</Text> : null}
+              <Text style={t.meta}>{credits.daily === null ? 'Sans limite personnelle' : `${credits.daily} restants aujourd’hui · ${credits.monthly} ce mois`}</Text>
+            </> : <Text style={t.meta}>{secureScanConfigured ? 'Solde indisponible pour le moment' : 'Lecture sécurisée indisponible'}</Text>}
           </View>
           <Text style={t.meta}>Les limites du service restent applicables. Les photos sont envoyées à Google pour la lecture ; avec la formule gratuite, Google peut les utiliser pour améliorer ses services.</Text>
         </Section>
@@ -246,8 +246,6 @@ export default function Settings() {
 const st = sheet(() => ({
   content: { paddingHorizontal: size.screen, paddingBottom: space.section, gap: space.md },
   card: { backgroundColor: colors.surfaceContainer, borderRadius: radius.card, padding: space.xl, gap: space.md },
-  creditsRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  creditsImage: { width: 76, height: 76 },
   creditNumbers: { flex: 1, gap: space.xs },
   cardHead: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingBottom: space.sm, borderBottomWidth: 1, borderBottomColor: colors.line },
   title: { ...text('title'), color: colors.ink, flexShrink: 1 },

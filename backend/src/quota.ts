@@ -111,9 +111,8 @@ export class QuotaPolicy {
   }
   remaining(uid: string, unlimited = false) {
     if (!this.settings) return null;
-    if (unlimited) return { daily: null, monthly: null };
     const usage = this.usage(uid, this.clock());
-    return { daily: Math.max(0, DAILY_SCANS - usage.ud), monthly: Math.max(0, MONTHLY_SCANS - usage.um) };
+    return { daily: unlimited ? null : Math.max(0, DAILY_SCANS - usage.ud), monthly: unlimited ? null : Math.max(0, MONTHLY_SCANS - usage.um), dailyUsed: usage.ud, monthlyUsed: usage.um };
   }
   private limit(u: ReturnType<QuotaPolicy['usage']>, c: Config, unlimited: boolean, publicMode: boolean): Rejected | null {
     if (unlimited) return null;

@@ -65,8 +65,8 @@ export default function RootLayout() {
 
   if (!fontsReady) return <View style={{ flex: 1, backgroundColor: brand.night }} />;
 
-  // Keep both opaque screens visible during the native replacement transition.
-  const tab = { animation: motionPref !== false ? 'none' as const : 'fade' as const };
+  // The tab content animates independently so the bottom bar does not crossfade.
+  const tab = { animation: 'none' as const };
   return (
     <MotionContext.Provider value={motionPref}>
       <ThemeContext.Provider value={theme}>

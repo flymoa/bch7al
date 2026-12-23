@@ -19,16 +19,16 @@ export type Tab = 'home' | 'products' | 'list' | 'month';
 export function Screen({ children, tab, edgeColor }: { children: ReactNode; tab?: Tab; edgeColor?: string }) {
   const insets = useSafeAreaInsets();
   const reduce = useReducedMotion();
-  const offset = useRef(new Animated.Value(tab && !reduce ? 6 : 0)).current;
+  const opacity = useRef(new Animated.Value(tab && !reduce ? 0 : 1)).current;
   useEffect(() => {
-    if (!tab || reduce) { offset.setValue(0); return; }
-    const animation = Animated.timing(offset, { toValue: 0, duration: 180, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    if (!tab || reduce) { opacity.setValue(1); return; }
+    const animation = Animated.timing(opacity, { toValue: 1, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true });
     animation.start();
     return () => animation.stop();
-  }, [offset, reduce, tab]);
+  }, [opacity, reduce, tab]);
   return (
     <SafeAreaView style={[s.screen, edgeColor ? { backgroundColor: edgeColor } : null]} edges={['top', 'left', 'right']}>
-      <Animated.View style={[s.flex, { transform: [{ translateY: offset }] }]}>{children}</Animated.View>
+      <Animated.View style={[s.flex, { opacity }]}>{children}</Animated.View>
       {tab ? <BottomBar active={tab} bottom={insets.bottom} /> : <View style={{ height: insets.bottom, backgroundColor: colors.bg }} />}
     </SafeAreaView>
   );
