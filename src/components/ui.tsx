@@ -442,6 +442,15 @@ export function openNewTrip(how: 'scan' | 'manual') {
   else router.push(process.env.EXPO_OS === 'web' ? '/trip/new?scan=camera' : '/camera');
 }
 
+function ReceiptScanIcon() {
+  return (
+    <Svg width={28} height={28} viewBox="0 0 28 28" fill="none" accessibilityElementsHidden importantForAccessibility="no">
+      <Path d="M9 2.5H5A2.5 2.5 0 0 0 2.5 5v4M19 2.5h4A2.5 2.5 0 0 1 25.5 5v4M2.5 19v4A2.5 2.5 0 0 0 5 25.5h4M25.5 19v4a2.5 2.5 0 0 1-2.5 2.5h-4" stroke={colors.onPrimary} strokeWidth={2.2} strokeLinecap="round" />
+      <Path d="M9 6.5h10v15l-2.5-1.5-2.5 1.5-2.5-1.5L9 21.5v-15ZM11.5 10.5h5M11.5 14h5" stroke={colors.onPrimary} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
 function BottomBar({ active, bottom }: { active: Tab; bottom: number }) {
   const [menu, setMenu] = useState(false);
   const press = usePressScale();
@@ -469,7 +478,7 @@ function BottomBar({ active, bottom }: { active: Tab; bottom: number }) {
             onPressOut={press.onPressOut}
             style={({ pressed }) => [s.fab, pressed && press.reduce && s.pressedSoft]}
           >
-            <Icon name="plus" size={28} color={colors.onPrimary} weight="bold" />
+            <ReceiptScanIcon />
           </Pressable>
         </Animated.View>
         {TABS.slice(2).map(tab)}
