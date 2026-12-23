@@ -215,10 +215,21 @@ export default function Settings() {
 
         <Section icon="scan" title="Lecture des tickets (Gemini)">
           <View style={st.creditNumbers}>
-            <Text style={st.status}>Tes scans</Text>
+            <Text style={st.status}>{credits?.daily === null ? 'Tes scans effectués' : 'Tes scans restants'}</Text>
             {credits ? <>
-              {credits.dailyUsed !== undefined && credits.monthlyUsed !== undefined ? <Text style={t.body}>{credits.dailyUsed} aujourd’hui · {credits.monthlyUsed} ce mois</Text> : null}
-              <Text style={t.meta}>{credits.daily === null ? 'Sans limite personnelle' : `${credits.daily} restants aujourd’hui · ${credits.monthly} ce mois`}</Text>
+              <View style={st.scanCards}>
+                {([
+                  { label: 'Aujourd’hui', remaining: credits.daily, used: credits.dailyUsed },
+                  { label: 'Ce mois', remaining: credits.monthly, used: credits.monthlyUsed },
+                ] as const).map(({ label, remaining, used }) => (
+                  <View key={label} style={st.scanCard} accessible accessibilityLabel={`${label} : ${remaining === null ? used === undefined ? 'données indisponibles' : `${used} scans effectués` : `${remaining} scans restants`}`}>
+                    <Text style={st.scanLabel}>{label}</Text>
+                    <Text style={st.scanNumber}>{remaining === null ? used ?? '—' : remaining}</Text>
+                    <Text style={st.scanLabel}>{remaining === null ? 'scans effectués' : 'scans restants'}</Text>
+                  </View>
+                ))}
+              </View>
+              {credits.daily === null ? <Text style={t.meta}>Sans limite personnelle</Text> : null}
             </> : <Text style={t.meta}>{secureScanConfigured ? 'Solde indisponible pour le moment' : 'Lecture sécurisée indisponible'}</Text>}
           </View>
           <Text style={t.meta}>Les limites du service restent applicables. Les photos sont envoyées à Google pour la lecture ; avec la formule gratuite, Google peut les utiliser pour améliorer ses services.</Text>
@@ -246,7 +257,11 @@ export default function Settings() {
 const st = sheet(() => ({
   content: { paddingHorizontal: size.screen, paddingBottom: space.section, gap: space.md },
   card: { backgroundColor: colors.surfaceContainer, borderRadius: radius.card, padding: space.xl, gap: space.md },
-  creditNumbers: { flex: 1, gap: space.xs },
+  creditNumbers: { gap: space.sm },
+  scanCards: { flexDirection: 'row', gap: space.sm },
+  scanCard: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.hero, borderRadius: radius.card, paddingVertical: space.md, paddingHorizontal: space.xs },
+  scanLabel: { ...text('bodySm'), color: colors.onHeroMuted, textAlign: 'center' },
+  scanNumber: { ...text('headlineSm'), color: colors.onHero },
   cardHead: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingBottom: space.sm, borderBottomWidth: 1, borderBottomColor: colors.line },
   title: { ...text('title'), color: colors.ink, flexShrink: 1 },
   counts: { flexDirection: 'row', gap: space.sm },
