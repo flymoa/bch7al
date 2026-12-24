@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import * as D from '../src/db';
 import { basePrice, closestName, dh, packSize, productConflict, ryal, similarity, verdict } from '../src/format';
 import { productIcon, storeIcon } from '../src/icons';
+import { receiptMemory } from '../src/receipt-matching';
 
 function adapter(): any {
   const raw = new DatabaseSync(':memory:');
@@ -46,6 +47,49 @@ async function main() {
   assert.ok(productConflict({name:'Coca Original'}, {name:'Coca Zero'}));
   assert.ok(productConflict({name:'Riz',unit:'kg'}, {name:'Riz',unit:'pièce'}));
   assert.equal(closestName('Lait Centrale', [{name:'Lait Centrale 1L',unit:'kg'}], 0.6, 'pièce'), null);
+
+  // Product-memory regression: use a separate database so the original history tests stay intact.
+  const memoryDb = adapter();
+  await D.onOpen(memoryDb);
+  await D.saveTrip(memoryDb, { store: 'Marjane', date: '2026-10-01', items: [
+    { name: 'Lait Centrale 1L', unit: 'pièce', qty: 1, unitPrice: 7, confirmedReceiptAlias: 'حليب سنطرال لتر' },
+    { name: 'Lait Centrale 500 ml', unit: 'pièce', qty: 1, unitPrice: 4 },
+    { name: 'Huile Lesieur 5L', unit: 'pièce', qty: 1, unitPrice: 95 },
+  ] });
+  const milk1 = (await D.findProduct(memoryDb, 'Lait Centrale 1L'))!;
+  const milk500 = (await D.findProduct(memoryDb, 'Lait Centrale 500 ml'))!;
+  const readMemory = async () => receiptMemory(await D.listProducts(memoryDb, '', 'name', -1), await D.listReceiptAliases(memoryDb));
+  let recognize = await readMemory();
+  assert.equal(recognize({ name: 'Traduction imprécise', rawName: 'حَلِيب سنطرال لتر', unit: 'pièce' }).exact?.id, milk1.id);
+  const fuzzy = recognize({ name: 'Produit laitier', rawName: 'حليب سنطرال', unit: 'pièce' });
+  assert.equal(fuzzy.exact, null);
+  assert.equal(fuzzy.suggestion?.id, milk1.id);
+  assert.equal(await D.findProduct(memoryDb, 'حليب سنطرال'), null, 'a suggestion alone must not write an alias');
+  await D.saveTrip(memoryDb, { store: 'BIM', date: '2026-10-02', items: [
+    { name: milk1.name, unit: milk1.unit, qty: 2, unitPrice: 7, confirmedReceiptAlias: 'حليب سنطرال' },
+  ] });
+  recognize = await readMemory();
+  assert.equal(recognize({ name: 'Autre traduction', rawName: 'حليب سنطرال', unit: 'pièce' }).exact?.id, milk1.id);
+  assert.equal((await D.getProduct(memoryDb, milk1.id))?.n, 2);
+  assert.equal((await D.listProducts(memoryDb)).length, 3);
+  const translated = recognize({ name: milk1.name, rawName: 'حليب جديد', unit: 'pièce' });
+  assert.equal(translated.exact, null);
+  assert.equal(translated.suggestion?.id, milk1.id);
+  assert.equal(translated.reviewRequired, true);
+  const collision = recognize({ name: milk500.name, rawName: 'حليب سنطرال', unit: 'pièce' });
+  assert.equal(collision.exact, null);
+  assert.equal(collision.reviewRequired, true);
+  assert.equal(collision.suggestion, null, 'a contradictory pack size must not be suggested');
+  const wrongUnit = recognize({ name: milk1.name, unit: 'kg' });
+  assert.equal(wrongUnit.exact, null);
+  assert.equal(wrongUnit.suggestion, null);
+  assert.equal(wrongUnit.reviewRequired, true);
+  assert.equal(recognize({ name: 'Huile Lesieur 1L', unit: 'pièce' }).suggestion, null);
+  await D.addAlias(memoryDb, 'HUILE LESIEUR TABLE 5L', (await D.findProduct(memoryDb, 'Huile Lesieur 5L'))!.id);
+  recognize = await readMemory();
+  assert.equal(recognize({ name: 'LESIEUR TABLE', unit: 'pièce' }).suggestion?.name, 'Huile Lesieur 5L');
+  const ties = receiptMemory([{id: 1, name: 'Riz blanc', unit: 'kg'}, {id: 2, name: 'Riz rond', unit: 'kg'}], []);
+  assert.equal(ties({name:'Riz',unit:'kg'}).suggestion, null);
 
   // verdict band ±5 %
   assert.equal(verdict(7.3, 7)!.kind, 'normal');

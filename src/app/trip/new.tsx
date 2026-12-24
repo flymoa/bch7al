@@ -14,8 +14,9 @@ import { DateSheet } from '@/components/calendar';
 import { Pop, useReducedMotion } from '@/components/motion';
 import { showToast } from '@/components/toast';
 import { Button, CheckChip, Field, Group, IconButton, Pill, PriceChip, Screen, Tile, TopBar, VerdictChip, s as ui, t } from '@/components/ui';
-import { addAlias, findProduct, getPref, getTrip, listProducts, listStores, saveTrip, setPref, type ProductRow } from '@/db';
-import { addDays, cleanName, closestName, dh, hasArabicLetters, longDate, money, parseNumber, perUnit, plural, productConflict, productKey, qty as fmtQty, qtyLabel, todayIso, verdict } from '@/format';
+import { addAlias, findProduct, getPref, getTrip, listProducts, listReceiptAliases, listStores, saveTrip, setPref, type ProductRow } from '@/db';
+import { addDays, cleanName, dh, hasArabicLetters, longDate, money, parseNumber, perUnit, plural, productConflict, productKey, qty as fmtQty, qtyLabel, todayIso, verdict } from '@/format';
+import { receiptMemory } from '@/receipt-matching';
 import { readPhoto, scanAvailable, scanReceipt, type Photo, type ScanResult } from '@/scan';
 import { useSQLiteContext } from '@/sqlite';
 import { bubble, colors, DEFAULT_STORES, floatShadow, price as pc, sheet, text, UNITS, useTheme } from '@/theme';
@@ -34,6 +35,8 @@ type Line = {
   confirmedReceiptAlias?: string;
   normalizeFrom?: { id: number; name: string; confirmed?: boolean };
   nameConflict?: boolean;
+  /** An exact name collision or unconfirmed translated match needs an explicit decision. */
+  reviewRequired?: boolean;
   /** a known product this receipt spelling looks like */
   suggest?: { id: number; name: string; unit: string; avg: number | null };
 };
@@ -203,7 +206,7 @@ export default function TripForm() {
     if (editingScan && productKey(editingScan.name) === productKey(clean) && editingScan.unit === shownUnit) {
       upsert({ ...editingScan, name: clean, qty: computed.qty, unitPrice: computed.unitPrice }, false);
     } else {
-      upsert({ name: match ? match.name : clean, unit: shownUnit, qty: computed.qty, unitPrice: computed.unitPrice, last: editId || !sameUnit ? null : match?.avg_price ?? null, known: !!match, receiptName: editingScan?.receiptName, productCode: editingScan?.productCode }, !editingScan);
+      upsert({ name: match ? match.name : clean, unit: shownUnit, qty: computed.qty, unitPrice: computed.unitPrice, last: editId || !sameUnit ? null : match?.avg_price ?? null, known: !!match, receiptName: editingScan?.receiptName, productCode: editingScan?.productCode, raw: editingScan?.unit === shownUnit ? editingScan.receiptName : undefined }, !editingScan);
     }
     resetForm();
     nameRef.current?.focus();
@@ -246,7 +249,15 @@ export default function TripForm() {
     const conflict = productConflict(it, it.suggest) ?? (it.receiptName ? productConflict({ name: it.receiptName, unit: it.unit }, it.suggest) : null);
     if (conflict) { Alert.alert('Produits différents', conflict); return; }
     const same = it.suggest.unit === it.unit;
-    update(it.id, { name: it.suggest.name, raw: it.raw ?? it.name, known: true, last: editId || !same ? null : it.suggest.avg, matchedProduct: same ? { id: it.suggest.id, name: it.suggest.name } : undefined, suggest: undefined });
+    update(it.id, {
+      name: it.suggest.name, known: true, last: editId || !same ? null : it.suggest.avg,
+      matchedProduct: same ? { id: it.suggest.id, name: it.suggest.name } : undefined,
+      confirmedReceiptAlias: it.receiptName,
+      // Also remember a reviewed French spelling when it is not already owned.
+      // Do not learn the contradictory translation in an exact-name collision.
+      raw: it.reviewRequired ? undefined : it.name,
+      suggest: undefined, reviewRequired: false, nameConflict: false,
+    });
   };
 
   // Explicit, user-initiated search. No Gemini request and no receipt photo is sent.
@@ -290,7 +301,7 @@ export default function TripForm() {
         normalizeFrom: original ? { id: original.id, name: original.name, confirmed: true } : undefined,
         matchedProduct: original ?? target ?? undefined,
         confirmedReceiptAlias: it.receiptName,
-        raw: undefined, nameConflict: false, suggest: undefined,
+        raw: undefined, nameConflict: false, suggest: undefined, reviewRequired: false,
       });
       setLookup(null);
     } catch {
@@ -314,52 +325,38 @@ export default function TripForm() {
       setSetupOpen(false);
     } else setSetupOpen(true);
     if (res.date && res.date <= todayIso()) setDate(res.date);
+    // Read the complete local catalog (not the first 500 frequent products)
+    // and aliases once, so Arabic/French recognition never depends on pagination.
+    const [catalog, aliases] = await Promise.all([
+      listProducts(db, '', 'name', -1), listReceiptAliases(db),
+    ]);
+    const recognize = receiptMemory(catalog, aliases);
     const lines: NewLine[] = [];
     for (const it of res.items) {
-      // Same matching as v3 (exact name), then — as an extra that can never break the scan —
-      // a remembered receipt spelling (alias).
-      // Prefer the original spelling or its saved alias, preserving existing price history.
-      // Fall back to the normalized name only if the original is not already known.
-      let existing: ProductRow | null | undefined;
-      let matchedRaw = false;
-      if (!it.unnamed) {
-        const names = [...new Set([it.rawName, it.name].filter((n): n is string => !!n))];
-        for (const candidate of names) {
-          existing = byKey.get(productKey(candidate)) ?? await findProduct(db, candidate).catch(() => null);
-          if (existing) { matchedRaw = candidate === it.rawName; break; }
-        }
-      }
+      const recognition = it.unnamed ? { exact: null, suggestion: null, reviewRequired: false } : recognize(it);
+      const existing = recognition.exact;
+      const matchedRaw = !!it.rawName && !!existing;
       let lineName = existing ? existing.name : it.name;
-      const otherUnit = !!existing && existing.unit !== it.unit;
-      if (otherUnit) {
-        lineName = `${existing!.name} (${it.unit})`;
-        existing = byKey.get(productKey(lineName));
-      }
       // A known Arabic spelling must not override a valid French translation.
       // Keep the identity for price comparison and rename only after the user saves.
       let normalizeFrom: Line['normalizeFrom'];
       let nameConflict = false;
-      if (existing && matchedRaw && !otherUnit && hasArabicLetters(existing.name)
+      if (existing && matchedRaw && hasArabicLetters(existing.name)
           && !hasArabicLetters(it.name) && productKey(it.name) && !productConflict(existing, it)) {
         normalizeFrom = { id: existing.id, name: existing.name };
         lineName = it.name;
         const target = byKey.get(productKey(lineName)) ?? await findProduct(db, lineName).catch(() => null);
         nameConflict = !!target && target.id !== existing.id;
       }
-      let close: ProductRow | null = null;
-      try {
-        close = !existing && !it.unnamed ? closestName(it.name, products.filter((p) => !/timbre/i.test(p.name) && (!it.rawName || !productConflict({ name: it.rawName, unit: it.unit }, p))), 0.6, it.unit) : null;
-      } catch {
-        close = null;
-      }
+      const close = recognition.suggestion;
       lines.push({
-        name: lineName, otherUnit, unit: existing ? existing.unit : it.unit, qty: it.qty, unitPrice: it.unitPrice,
+        name: lineName, unit: it.unit, qty: it.qty, unitPrice: it.unitPrice,
         last: editId ? null : existing?.avg_price ?? null, known: !!existing, scanned: true, unnamed: it.unnamed,
-        raw: !otherUnit && it.rawName && productKey(it.rawName) !== productKey(lineName) ? it.rawName : undefined,
+        raw: !recognition.reviewRequired && it.rawName && productKey(it.rawName) !== productKey(lineName) ? it.rawName : undefined,
         receiptName: it.unnamed ? undefined : (it.rawName ?? it.name),
         productCode: it.productCode,
         matchedProduct: existing && existing.unit === it.unit ? { id: existing.id, name: existing.name } : undefined,
-        normalizeFrom, nameConflict,
+        normalizeFrom, nameConflict, reviewRequired: recognition.reviewRequired,
         suggest: close ? { id: close.id, name: close.name, unit: close.unit, avg: close.avg_price } : undefined,
       });
     }
@@ -421,6 +418,8 @@ export default function TripForm() {
   const save = async () => {
     if (!cleanName(store)) { setSetupOpen(true); return setError('Choisis le magasin.'); }
     if (items.length === 0) return setError('Ajoute au moins un article.');
+    if (items.some((it) => it.suggest)) return setError('Confirme ou refuse les produits suggérés avant d’enregistrer.');
+    if (items.some((it) => it.reviewRequired)) return setError('Vérifie le nom des articles signalés (bouton Modifier).');
     if (items.some((it) => it.unnamed)) return setError('Écris le nom des articles marqués « Nom à écrire » (bouton Modifier).');
     if (stampText.trim() && !(stampValue >= 0)) return setError('Le droit de timbre doit être un montant, ex. 0,25.');
     if ((discountText.trim() && !(discountValue >= 0)) || total < 0) return setError('Vérifie le montant de la remise.');
@@ -617,7 +616,7 @@ export default function TripForm() {
                 const v = verdict(it.unitPrice, it.last);
                 const dup = !it.unnamed && items.filter((x) => !x.unnamed && productKey(x.name) === productKey(it.name)).length > 1;
                 const notes = [
-                  it.scanned && !it.unnamed ? 'lu sur le ticket' : null,
+                  it.scanned && !it.unnamed ? (it.known ? 'produit reconnu' : 'lu sur le ticket') : null,
                   it.otherUnit ? `au ${it.unit}, noté à part` : null,
                   v === null && !(it.known || it.scanned) ? 'nouveau produit' : null,
                 ].filter(Boolean);
@@ -638,12 +637,13 @@ export default function TripForm() {
                         </View>
                       </View>
                       {it.normalizeFrom && it.normalizeFrom.name !== it.receiptName ? <Text style={t.meta}>Nom précédent : {it.normalizeFrom.name}</Text> : null}
-                      {dup || it.unnamed || (it.scanned && hasArabicLetters(it.name)) || it.nameConflict ? (
+                      {dup || it.unnamed || (it.scanned && hasArabicLetters(it.name)) || it.nameConflict || (it.reviewRequired && !it.suggest) ? (
                         <View style={st.wrap}>
                           {dup ? <CheckChip label="Doublon ?" /> : null}
                           {it.unnamed ? <CheckChip label="Nom à écrire" /> : null}
                           {it.scanned && hasArabicLetters(it.name) ? <CheckChip label="Traduction à vérifier" /> : null}
                           {it.nameConflict ? <CheckChip label="Nom déjà utilisé : historique conservé à part" /> : null}
+                           {it.reviewRequired && !it.suggest ? <CheckChip label="Nom à vérifier avant d’enregistrer" /> : null}
                         </View>
                       ) : null}
                       {it.suggest ? (
@@ -651,7 +651,7 @@ export default function TripForm() {
                           <Icon name="link" size={size.iconDense} color={colors.onPrimaryContainer} />
                           <Text style={st.sameText} numberOfLines={2}>Même produit que <Text style={st.sameName}>{it.suggest.name}</Text> ?</Text>
                           <Button compact kind="primary" label="Oui" onPress={() => acceptSuggest(it)} />
-                          <Button compact kind="quiet" label="Non" onPress={() => update(it.id, { suggest: undefined })} />
+                          <Button compact kind="quiet" label="Non" onPress={() => update(it.id, { suggest: undefined, raw: it.reviewRequired ? undefined : it.raw })} />
                         </View>
                       ) : null}
                       {(

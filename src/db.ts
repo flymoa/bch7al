@@ -415,6 +415,11 @@ export async function listAliases(db: Db, productIdValue: number): Promise<strin
   return rows.map((r) => r.key);
 }
 
+/** All saved spellings for a receipt's local recognition pass. */
+export async function listReceiptAliases(db: Db): Promise<{ key: string; product_id: number }[]> {
+  return db.getAllAsync<{ key: string; product_id: number }>('SELECT key, product_id FROM aliases');
+}
+
 export async function removeAlias(db: Db, key: string): Promise<void> {
   await db.runAsync('DELETE FROM aliases WHERE key = ?', [key]);
 }
