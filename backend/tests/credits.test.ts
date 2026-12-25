@@ -13,6 +13,15 @@ assert.equal(calls, 0);
 const other = createCreditsHandler(async () => ({ ok: true, uid: 'other', appId: 'app' }));
 assert.equal((await other(request, env, quota)).status, 403);
 assert.equal(calls, 0);
+const publicEnv = { ...env, PUBLIC_SCANNING_ENABLED: 'true' };
+const publicQuota = () => ({ async remaining(uid: string) {
+  assert.equal(uid, 'other');
+  return { daily: 5, monthly: 20 };
+} });
+const newInstallationCredits = await other(request, publicEnv, publicQuota);
+assert.equal(newInstallationCredits.status, 200);
+assert.deepEqual(await newInstallationCredits.json(), { daily: 5, monthly: 20 });
+assert.equal((await unauthorized(request, publicEnv, publicQuota)).status, 401);
 const response = await valid(request, env, quota);
 assert.equal(response.status, 200);
 assert.equal(response.headers.get('Cache-Control'), 'no-store');

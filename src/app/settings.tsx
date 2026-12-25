@@ -221,13 +221,18 @@ export default function Settings() {
                 {([
                   { label: 'Aujourd’hui', remaining: credits.daily, used: credits.dailyUsed },
                   { label: 'Ce mois', remaining: credits.monthly, used: credits.monthlyUsed },
-                ] as const).map(({ label, remaining, used }) => (
-                  <View key={label} style={st.scanCard} accessible accessibilityLabel={`${label} : ${remaining === null ? used === undefined ? 'données indisponibles' : `${used} scans effectués` : `${remaining} scans restants`}`}>
-                    <Text style={st.scanLabel}>{label}</Text>
-                    <Text style={st.scanNumber}>{remaining === null ? used ?? '—' : remaining}</Text>
-                    <Text style={st.scanLabel}>{remaining === null ? 'scans effectués' : 'scans restants'}</Text>
-                  </View>
-                ))}
+                ] as const).map(({ label, remaining, used }) => {
+                  const usage = used === undefined ? null : plural(used, 'scan effectué', 'scans effectués');
+                  const balance = remaining === null ? null : plural(remaining, 'scan restant', 'scans restants');
+                  return (
+                    <View key={label} style={st.scanCard} accessible accessibilityLabel={[label, balance, usage].filter(Boolean).join(', ')}>
+                      <Text style={st.scanLabel}>{label}</Text>
+                      <Text style={st.scanNumber}>{remaining ?? used ?? '—'}</Text>
+                      <Text style={st.scanLabel}>{remaining === null ? 'scans effectués' : 'scans restants'}</Text>
+                      {balance && usage ? <Text style={st.scanLabel}>{usage}</Text> : null}
+                    </View>
+                  );
+                })}
               </View>
               {credits.daily === null ? <Text style={t.meta}>Sans limite personnelle</Text> : null}
             </> : <Text style={t.meta}>{secureScanConfigured ? 'Solde indisponible pour le moment' : 'Lecture sécurisée indisponible'}</Text>}

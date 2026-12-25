@@ -3,6 +3,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-18",
   "keep_vars": true,
+  "vars": {
+    "PUBLIC_SCANNING_ENABLED": "true",
+    "PILOT_OWNER_UNLIMITED": "true"
+  },
   "durable_objects": {
     "bindings": [
       {
