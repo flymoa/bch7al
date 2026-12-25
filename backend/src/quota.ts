@@ -94,6 +94,8 @@ export class QuotaPolicy {
       db.query('CREATE TABLE IF NOT EXISTS scan_requests (uid TEXT NOT NULL, request_id TEXT NOT NULL, lease TEXT NOT NULL, lease_until INTEGER NOT NULL, retain_until INTEGER NOT NULL, finished INTEGER NOT NULL DEFAULT 0, charged INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, attempt_open INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(uid, request_id))');
       db.query('CREATE INDEX IF NOT EXISTS scan_requests_active ON scan_requests(finished, lease_until)');
       db.query('CREATE INDEX IF NOT EXISTS scan_requests_retention ON scan_requests(retain_until)');
+      db.query('CREATE TABLE IF NOT EXISTS scan_charge_periods (uid TEXT NOT NULL, request_id TEXT NOT NULL, day TEXT NOT NULL, month TEXT NOT NULL, retain_until INTEGER NOT NULL, PRIMARY KEY(uid, request_id))');
+      db.query('CREATE INDEX IF NOT EXISTS scan_charge_periods_retention ON scan_charge_periods(retain_until)');
       db.query('CREATE TABLE IF NOT EXISTS provider_counts (model TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(model, day))');
       db.query('CREATE INDEX IF NOT EXISTS provider_counts_day ON provider_counts(day)');
       db.query('CREATE TABLE IF NOT EXISTS quota_events (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, model TEXT NOT NULL, at INTEGER NOT NULL, tokens INTEGER NOT NULL DEFAULT 0)');
@@ -176,6 +178,7 @@ export class QuotaPolicy {
       if (this.count('SELECT count FROM provider_counts WHERE model=? AND day=?', model, day) >= cap.rpd) return deny('provider_rpd');
       // Count logical scans once, only when first provider authorization succeeds.
       if (row.charged === 0) {
+        this.db.query('INSERT INTO scan_charge_periods(uid,request_id,day,month,retain_until) VALUES (?,?,?,?,?)', uid, requestId.toLowerCase(), u.day, u.month, now + RETAIN_MS);
         for (const scope of ['u:' + uid, 'global']) for (const period of [u.day, u.month]) {
           this.db.query('INSERT INTO scan_counts(scope,period,count) VALUES (?,?,1) ON CONFLICT(scope,period) DO UPDATE SET count=count+1', scope, period);
         }
@@ -199,12 +202,23 @@ export class QuotaPolicy {
       return true;
     });
   }
-  finish(uid: string, requestId: string, lease: string): boolean {
+  finish(uid: string, requestId: string, lease: string, refundConfirmedFailure = false): boolean {
     if (!hash(uid) || !uuid(requestId) || !uuid(lease)) return false;
     return this.db.transaction(() => {
       const row = this.db.query('SELECT lease, finished, attempt_open FROM scan_requests WHERE uid=? AND request_id=?', uid, requestId.toLowerCase())[0];
       if (!row || row.lease !== lease || row.attempt_open !== 0) return false;
-      // Never refund a provider permit: the network outcome may be unknown.
+      if (row.finished === 1) return true;
+      // Only the trusted handler can request a refund after exclusively definite provider errors.
+      // Provider permits and anti-abuse events are never refunded.
+      if (refundConfirmedFailure) {
+        const periods = this.db.query('SELECT day, month FROM scan_charge_periods WHERE uid=? AND request_id=?', uid, requestId.toLowerCase())[0];
+        if (periods && typeof periods.day === 'string' && typeof periods.month === 'string') {
+          for (const scope of ['u:' + uid, 'global']) for (const period of [periods.day, periods.month]) {
+            this.db.query('UPDATE scan_counts SET count=MAX(0,count-1) WHERE scope=? AND period=?', scope, period);
+          }
+        }
+      }
+      this.db.query('DELETE FROM scan_charge_periods WHERE uid=? AND request_id=?', uid, requestId.toLowerCase());
       this.db.query('UPDATE scan_requests SET finished=1 WHERE uid=? AND request_id=?', uid, requestId.toLowerCase());
       return true;
     });
@@ -217,6 +231,7 @@ export class QuotaPolicy {
       const rules: [string, string, SqlArg[]][] = [
         ['quota_events', 'at<=?', [now - MINUTE]],
         ['scan_requests', 'retain_until<=?', [now]],
+        ['scan_charge_periods', 'retain_until<=?', [now]],
         ['scan_counts', 'period<? AND length(period)=10', [day]],
         ['scan_counts', 'period<? AND length(period)=7', [month]],
         ['provider_counts', 'day<?', [providerDay(now)]]
@@ -228,7 +243,7 @@ export class QuotaPolicy {
         // All SQL identifiers are constants above; rowid/values bound.
         this.db.query('DELETE FROM ' + table + ' WHERE rowid IN (SELECT rowid FROM ' + table + ' WHERE ' + where + ' LIMIT 500)', ...args);
       }
-      const hasData = ['quota_events','scan_requests','scan_counts','provider_counts'].some(t => this.db.query('SELECT 1 FROM ' + t + ' LIMIT 1').length > 0);
+      const hasData = ['quota_events','scan_requests','scan_charge_periods','scan_counts','provider_counts'].some(t => this.db.query('SELECT 1 FROM ' + t + ' LIMIT 1').length > 0);
       return { more, hasData };
     });
   }
