@@ -76,6 +76,33 @@ function scan(f: ReturnType<typeof fixture>, uid = user) {
   assert.deepEqual(f.p.remaining(user), { daily: 5, monthly: 20, dailyUsed: 0, monthlyUsed: 0 });
   assert.equal(fixture({ SCAN_ENABLED: 'false' }).p.remaining(user), null);
 }
+// A confirmed provider failure restores only the logical allowance, never provider permits.
+{
+  const f = fixture({ PROVIDER_LIMITS_JSON: JSON.stringify(Object.fromEntries(MODELS.map(m => [m, { rpm: 1, rpd: 100, tpm: 1000000 }]))) });
+  const failed = begin(f);
+  assert.ok(attempt(f, failed).allowed);
+  assert.equal(f.p.finish(user, failed.requestId, failed.lease, true), false); // active permit
+  settle(f, failed);
+  assert.equal(f.p.finish(user, failed.requestId, failed.lease, true), true);
+  assert.equal(f.p.finish(user, failed.requestId, failed.lease, true), true); // idempotent
+  assert.deepEqual(f.p.remaining(user), { daily: 5, monthly: 20, dailyUsed: 0, monthlyUsed: 0 });
+  const next = begin(f);
+  assert.deepEqual(attempt(f, next), denied('provider_rpm'));
+  finish(f, next);
+  f.advance(61_000);
+  scan(f);
+  assert.deepEqual(f.p.remaining(user), { daily: 4, monthly: 19, dailyUsed: 1, monthlyUsed: 1 });
+}
+// Refund the periods charged at admission, even across the UTC day boundary.
+{
+  const f = fixture({}, Date.parse('2026-12-10T23:59:50Z'));
+  const failed = begin(f);
+  assert.ok(attempt(f, failed).allowed);
+  settle(f, failed);
+  f.advance(20_000);
+  assert.ok(f.p.finish(user, failed.requestId, failed.lease, true));
+  assert.deepEqual(f.p.remaining(user), { daily: 5, monthly: 20, dailyUsed: 0, monthlyUsed: 0 });
+}
 for (const overrides of [
   { SCAN_ENABLED: 'false' }, { GLOBAL_DAILY_LIMIT: '0' }, { GLOBAL_MONTHLY_LIMIT: 'NaN' },
   { GLOBAL_CONCURRENT_LIMIT: '0' }, { GLOBAL_ADMISSIONS_PER_MINUTE: '0' }, { PROVIDER_LIMITS_JSON: '{}' },
@@ -264,3 +291,36 @@ console.log('Owner-only exemption: logical caps waived, provider and anti-abuse 
   assert.equal(normalScan(other).monthlyRemaining,19);
 }
 console.log('Multi-installation quotas: independent 5/day and 20/month, owner exempt, reset verified.');
+
+
+// Groq uses a separate, fixed budget. Cleanup must preserve the rolling 24h history.
+{
+  const f = fixture({ SCAN_PROVIDER:'groq', GROQ_ZDR_CONFIRMED:'true' });
+  const model = 'qwen/qwen3.8-27b';
+  for(let i=0;i<24;i++){
+    const req=id(); const b=f.p.begin(user,req,true,true);
+    assert.ok(b.allowed);
+    assert.deepEqual(f.p.reserveAttempt(user,req,b.lease,1,MODELS[0],8000,true,true),denied('invalid'));
+    assert.deepEqual(f.p.reserveAttempt(user,req,b.lease,1,model,7999,true,true),denied('invalid'));
+    assert.ok(f.p.reserveAttempt(user,req,b.lease,1,model,8000,true,true).allowed);
+    assert.ok(f.p.settleAttempt(user,req,b.lease,1));
+    assert.ok(f.p.finish(user,req,b.lease,true)); // refund logical credit, never provider attempt
+    if(i===0){
+      f.advance(10_000);
+      assert.deepEqual(f.p.begin(user,id(),true,true),{allowed:false,reason:'provider_rpm',retryAfterSeconds:50});
+      f.advance(10_000);
+      assert.deepEqual(f.p.begin(user,id(),true,true),{allowed:false,reason:'provider_rpm',retryAfterSeconds:40});
+      f.advance(40_000);
+    } else f.advance(61_000);
+    f.p.cleanup();
+    f.restart();
+  }
+  const req=id(); const b=f.p.begin(user,req,true,true); assert.ok(b.allowed);
+  assert.deepEqual(f.p.reserveAttempt(user,req,b.lease,1,model,8000,true,true),denied('provider_rpd'));
+  assert.ok(f.p.finish(user,req,b.lease));
+  f.advance(24*60*60*1000); f.p.cleanup();
+  const next=id(); const n=f.p.begin(user,next,true,true); assert.ok(n.allowed);
+  assert.ok(f.p.reserveAttempt(user,next,n.lease,1,model,8000,true,true).allowed);
+  assert.equal(fixture({SCAN_PROVIDER:'groq'}).p.remaining(user),null);
+}
+console.log('Groq-only provider caps, 24-hour cleanup and fail-closed ZDR gate passed.');

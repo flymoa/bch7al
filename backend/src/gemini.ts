@@ -9,20 +9,7 @@ import { inferStamp, knownStore, isReceiptDepartment, stripReceiptItemCode, UNNA
 export const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
 const URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
-const PROMPT = `Lis ce ticket marocain (arabe, français ou mixte). Renvoie uniquement le JSON :
-{"store":string|null,"date":"AAAA-MM-JJ"|null,"total":number|null,"article_count":number|null,"stamp_duty":number|null,"items":[{"n":string,"f":string|null,"c":string|null,"q":number,"k":boolean,"p":number|null,"t":number}]}
-
-PRIORITÉ : lis tous les noms d'articles, même en arabe, avant de les traduire.
-- n : recopie le nom réellement visible, y compris les mots arabes et les fragments lisibles. Ne laisse n vide que si aucun nom n'est lisible. Une marque inconnue ou une traduction incertaine n'est PAS un nom illisible. f : traduis les mots compris en français, translittère les marques inconnues en alphabet latin, conserve les variantes et formats imprimés. Si la traduction est incertaine, conserve n ; ne devine rien.
-- c : code article/barres clairement lisible avant le nom (chiffres seuls, sans préfixe TVA), sinon null. Ne l’inclus jamais dans n ou f, ne l’invente pas.
-- q = quantité achetée, k = vendu au poids, p = prix/kg si k, sinon null ; t = montant total imprimé de la ligne. Ne confonds pas la contenance du produit avec q.
-- Soufi / El Herri (arabe) : les colonnes, de gauche à droite, sont montant (المجموع), prix unitaire (الثمن), nom (المادة), quantité (العدد). Exemple : 18.00 | 9.00 | شعرية صنية 250 غ | 2 → n "شعرية صنية 250 غ", f "Vermicelles chinois 250 g", q 2, k false, p null, t 18. Rassemble les libellés sur plusieurs lignes.
-- Carrefour / Marjane : retire le code article et son préfixe TVA avant le nom, ex. (4)2303641 CHAMPIGNON DE PARIS → CHAMPIGNON DE PARIS. Garde les chiffres utiles du nom. Le montant est à droite ; la ligne suivante peut préciser 2 x 2,50 ou 0.628 kg x 51.95 MAD/kg. BIM : ignore %20 et l'astérisque du prix.
-- Chaque ligne achetée avec montant positif doit rester un article. Recopie t avec son signe réel ; t négatif SEULEMENT si un signe moins est effectivement imprimé sur le montant de cette ligne. N'invente aucune annulation ni remise. L'application rapproche les annulations exactes elle-même.
-- Les lignes de remise clairement identifiées (remise, réduction, promotion, discount, avantage) avec un montant négatif sont des lignes distinctes : conserve leur libellé et montant négatif dans items. Ne transforme jamais une annulation de produit en remise et ne compte pas deux fois un récapitulatif de remise.
-- Ignore sous-totaux de rayon, TOTAL, TVA, paiement, monnaie rendue et fidélité. total = montant final à payer (TOTAL TTC ou المجموع final), timbre compris s'il figure déjà dans le total. stamp_duty = droit de timbre explicitement imprimé, une seule fois, sinon null. Ne prends ni les espèces données ni le rendu pour le total. Ne déduis pas le timbre d'un écart.
-- article_count = nombre imprimé (sinon null). Ne change pas les noms ni les montants pour le faire correspondre. Si un poids tronqué et le prix/kg sont lisibles, déduis le poids du montant. Garde les autres valeurs telles que lues.
-- Vérifie que tous les articles lisibles ont leur nom d'origine dans n et que f est renseigné si possible. Aucune ligne de produit ne doit être omise parce que sa traduction est incertaine.`;
+import { RECEIPT_PROMPT as PROMPT } from './receipt-prompt';
 
 const SCHEMA = {
   type: 'object',
@@ -228,7 +215,7 @@ export type GeminiState = ReturnType<typeof createGeminiState>;
 const defaultState = createGeminiState();
 // Admission failure is not a model failure; never try more providers after a fatal gate error.
 export class ScanGateError extends Error {
-  constructor(public code: string, public status: number) { super(code); }
+  constructor(public code: string, public status: number, public retryAfterSeconds?: number) { super(code); }
 }
 function supportedModels(preferred?: string | null, apiKey?: string, state = defaultState): string[] {
   const { cooldown } = state;

@@ -7,6 +7,7 @@ import { QuotaPolicy, quotaUserKey, isUnlimitedPilot, publicScanningEnabled, typ
 interface Env extends QuotaEnv {
   PILOT_ENABLED?: string;
   PILOT_UID?: string;
+  GROQ_API_KEY?: string;
   GEMINI_API_KEY?: string;
   GEMINI_INPUT_TOKEN_UPPER_BOUND: string;
   FIREBASE_PROJECT_NUMBER: string;
@@ -45,8 +46,8 @@ export class ScanQuota extends DurableObject<Env> {
   async settleProviderAttempt(uid: string, requestId: string, lease: string, ordinal: number) {
     return this.policy.settleAttempt(await quotaUserKey(uid), requestId, lease, ordinal);
   }
-  async finishScan(uid: string, requestId: string, lease: string) {
-    return this.policy.finish(await quotaUserKey(uid), requestId, lease);
+  async finishScan(uid: string, requestId: string, lease: string, refundConfirmedFailure = false) {
+    return this.policy.finish(await quotaUserKey(uid), requestId, lease, refundConfirmedFailure);
   }
   async remaining(uid: string) {
     return this.policy.remaining(await quotaUserKey(uid), isUnlimitedPilot(this.env, uid));
@@ -73,4 +74,5 @@ export default {
     return Response.json({ error: "not_found" }, { status: 404 });
   }
 };
+
 
