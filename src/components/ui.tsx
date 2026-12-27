@@ -1,5 +1,7 @@
 // The bch7al? component kit. Every screen is built from these, and these only read
 // tokens (src/tokens.ts) through the theme — no hex values, no stray numbers.
+import { listCount } from '@/db';
+import { useSQLiteContext } from '@/sqlite';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Animated, Easing, Modal, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type TextStyle, type ViewStyle } from 'react-native';
@@ -9,14 +11,14 @@ import { Icon, type IconName } from '@/components/icon';
 import { usePressScale, useReducedMotion } from '@/components/motion';
 import { money, pct, pctChange, VERDICT_WORD, type Verdict } from '@/format';
 import { productIcon, storeIcon } from '@/icons';
-import { bubble, colors, floatShadow, price as pc, sheet, text } from '@/theme';
-import { radius, size, space } from '@/tokens';
+import { bubble, colors, currentScheme, floatShadow, price as pc, sheet, text } from '@/theme';
+import { brand, radius, size, space } from '@/tokens';
 
 export type Tab = 'home' | 'products' | 'list' | 'month';
 
 // ------------------------------------------------------------------ screen frame
 
-export function Screen({ children, tab, edgeColor }: { children: ReactNode; tab?: Tab; edgeColor?: string }) {
+export function Screen({ children, tab, edgeColor, listSize }: { listSize?: number; children: ReactNode; tab?: Tab; edgeColor?: string }) {
   const insets = useSafeAreaInsets();
   const reduce = useReducedMotion();
   const opacity = useRef(new Animated.Value(tab && !reduce ? 0 : 1)).current;
@@ -29,7 +31,7 @@ export function Screen({ children, tab, edgeColor }: { children: ReactNode; tab?
   return (
     <SafeAreaView style={[s.screen, edgeColor ? { backgroundColor: edgeColor } : null]} edges={['top', 'left', 'right']}>
       <Animated.View style={[s.flex, { opacity }]}>{children}</Animated.View>
-      {tab ? <BottomBar active={tab} bottom={insets.bottom} /> : <View style={{ height: insets.bottom, backgroundColor: colors.bg }} />}
+      {tab ? <BottomBar listSize={listSize} active={tab} bottom={insets.bottom} /> : <View style={{ height: insets.bottom, backgroundColor: colors.bg }} />}
     </SafeAreaView>
   );
 }
@@ -66,8 +68,8 @@ export function IconButton({ icon, label, onPress, tone = 'plain', disabled }: {
   icon: IconName; label: string; onPress: () => void; tone?: 'plain' | 'surface' | 'primary' | 'hero' | 'danger'; disabled?: boolean;
 }) {
   const press = usePressScale();
-  const bg = tone === 'surface' ? colors.surfaceContainer : tone === 'primary' ? colors.primary : tone === 'hero' ? colors.heroRaised : 'transparent';
-  const fg = tone === 'primary' ? colors.onPrimary : tone === 'hero' ? colors.onHero : tone === 'danger' ? colors.error : colors.ink;
+  const bg = tone === 'surface' ? colors.surfaceContainer : tone === 'primary' ? colors.action : tone === 'hero' ? colors.heroRaised : 'transparent';
+  const fg = tone === 'primary' ? brand.white : tone === 'hero' ? colors.onHero : tone === 'danger' ? colors.error : colors.ink;
   return (
     <Animated.View style={press.style}>
       <Pressable
@@ -240,7 +242,7 @@ export function Pill({ label, active, onPress, disabled, icon }: { label: string
       onPress={onPress}
       style={({ pressed }) => [s.pill, active && s.pillOn, pressed && !active && s.pressed, disabled && !active && s.disabled]}
     >
-      {icon ? <Icon name={icon} size={size.iconInline} color={active ? colors.bg : colors.ink} weight={active ? 'fill' : 'regular'} /> : null}
+      {icon ? <Icon name={icon} size={size.iconInline} color={active ? brand.white : colors.ink} weight={active ? 'fill' : 'regular'} /> : null}
       <Text style={[s.pillText, active && s.pillTextOn]} numberOfLines={1}>{label}</Text>
     </Pressable>
   );
@@ -313,6 +315,21 @@ export function Motif({ style, color }: { style?: StyleProp<ViewStyle>; color?: 
           </Pattern>
         </Defs>
         <Rect width="100%" height="100%" fill="url(#zellige)" />
+      </Svg>
+    </View>
+  );
+}
+
+export function HeroPattern() {
+  return (
+    <View pointerEvents="none" style={s.heroPattern}>
+      <Svg width="100%" height="100%" viewBox="0 0 160 160">
+        <Defs>
+          <Pattern id="summaryStar" patternUnits="userSpaceOnUse" width={64} height={64}>
+            <Path d="M0 19H19V0L32 13L45 0V19H64L51 32L64 45H45V64L32 51L19 64V45H0L13 32Z M19 19L32 13L45 19L51 32L45 45L32 51L19 45L13 32Z" stroke={colors.onHeroMuted} strokeWidth={1.4} fill="none" />
+          </Pattern>
+        </Defs>
+        <Rect width="100%" height="100%" fill="url(#summaryStar)" />
       </Svg>
     </View>
   );
@@ -445,23 +462,35 @@ export function openNewTrip(how: 'scan' | 'manual') {
 function ReceiptScanIcon() {
   return (
     <Svg width={28} height={28} viewBox="0 0 28 28" fill="none" accessibilityElementsHidden importantForAccessibility="no">
-      <Path d="M9 2.5H5A2.5 2.5 0 0 0 2.5 5v4M19 2.5h4A2.5 2.5 0 0 1 25.5 5v4M2.5 19v4A2.5 2.5 0 0 0 5 25.5h4M25.5 19v4a2.5 2.5 0 0 1-2.5 2.5h-4" stroke={colors.onPrimary} strokeWidth={2.2} strokeLinecap="round" />
-      <Path d="M9 6.5h10v15l-2.5-1.5-2.5 1.5-2.5-1.5L9 21.5v-15ZM11.5 10.5h5M11.5 14h5" stroke={colors.onPrimary} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M9 2.5H5A2.5 2.5 0 0 0 2.5 5v4M19 2.5h4A2.5 2.5 0 0 1 25.5 5v4M2.5 19v4A2.5 2.5 0 0 0 5 25.5h4M25.5 19v4a2.5 2.5 0 0 1-2.5 2.5h-4" stroke={brand.white} strokeWidth={2.2} strokeLinecap="round" />
+      <Path d="M9 6.5h10v15l-2.5-1.5-2.5 1.5-2.5-1.5L9 21.5v-15ZM11.5 10.5h5M11.5 14h5" stroke={brand.white} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
   );
 }
 
-function BottomBar({ active, bottom }: { active: Tab; bottom: number }) {
+function BottomBar({ active, bottom, listSize }: { listSize?: number; active: Tab; bottom: number }) {
+  const db = useSQLiteContext();
+  const [remaining, setRemaining] = useState(0);
+  useEffect(() => {
+    if (listSize !== undefined) return;
+    let mounted = true;
+    listCount(db).then(n => { if (mounted) setRemaining(n); }).catch(() => {});
+    return () => { mounted = false; };
+  }, [db, listSize]);
+  const count = listSize ?? remaining;
   const [menu, setMenu] = useState(false);
   const press = usePressScale();
   const tab = (it: (typeof TABS)[number]) => {
     const on = active === it.key;
+    const badge = it.key === 'list' && count > 0;
+    const highlight = currentScheme() === 'dark' || it.key === 'list';
     return (
-      <Pressable key={it.key} accessibilityRole="tab" accessibilityLabel={it.label} accessibilityState={{ selected: on }} onPress={() => !on && router.replace(it.href)} style={s.tab}>
-        <View style={[s.tabPill, on && s.tabPillOn]}>
-          <Icon name={it.icon} color={on ? colors.onSecondaryContainer : colors.muted} weight={on ? 'fill' : 'regular'} />
+      <Pressable key={it.key} accessibilityRole="tab" accessibilityLabel={badge ? `Liste, ${count} à acheter` : it.label} accessibilityState={{ selected: on }} onPress={() => !on && router.replace(it.href)} style={s.tab}>
+        <View style={[s.tabPill, on && !highlight && s.tabPillOn]}>
+          <Icon name={it.icon} color={on ? (highlight ? colors.primary : colors.onSecondaryContainer) : colors.muted} weight={on ? 'fill' : 'regular'} />
+          {badge ? <Text style={[s.badge, on && s.badgeOn]}>{count > 99 ? '99+' : count}</Text> : null}
         </View>
-        <Text style={[s.tabText, on && s.tabTextOn]}>{it.label}</Text>
+        <Text style={[s.tabText, on && s.tabTextOn, on && highlight && s.tabHighlight]}>{it.label}</Text>
       </Pressable>
     );
   };
@@ -507,7 +536,7 @@ export const s = sheet(() => ({
   touch: { width: size.touch, height: size.touch },
   topBar: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.md, paddingTop: space.sm, paddingBottom: space.sm },
   topTitle: { flex: 1, textAlign: 'center', ...text('title'), color: colors.ink },
-  screenTitle: { flexDirection: 'row', alignItems: 'flex-end', gap: space.md, paddingHorizontal: size.screen, paddingTop: space.xxl, paddingBottom: space.lg },
+  screenTitle: { flexDirection: 'row', alignItems: 'flex-end', gap: space.md, paddingHorizontal: size.screen, paddingTop: space.lg, paddingBottom: space.md },
   headline: { ...text('headline'), color: colors.ink },
   iconBtn: { width: size.touch, height: size.touch, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   button: { minHeight: size.button, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm, paddingHorizontal: space.xxl, paddingVertical: space.sm },
@@ -531,9 +560,9 @@ export const s = sheet(() => ({
   chipTextStrong: { ...text('priceDelta') },
   checkChip: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 26, paddingHorizontal: space.sm, borderRadius: radius.pill, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.muted, alignSelf: 'flex-start' },
   pill: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: size.touch, minWidth: size.touch, paddingHorizontal: space.lg, borderRadius: radius.pill, backgroundColor: colors.surfaceContainer },
-  pillOn: { backgroundColor: colors.ink },
+  pillOn: { backgroundColor: currentScheme() === 'dark' ? colors.action : colors.ink },
   pillText: { ...text('label'), color: colors.ink },
-  pillTextOn: { color: colors.bg },
+  pillTextOn: { color: brand.white },
   field: { minWidth: 0, minHeight: size.input, borderRadius: radius.md, backgroundColor: colors.surfaceContainer, borderWidth: 2, borderColor: colors.outline, paddingHorizontal: space.lg, ...text('body'), color: colors.ink },
   fieldOnCard: { backgroundColor: colors.surface },
   fieldBig: { minHeight: 64, ...text('display'), fontSize: 30, lineHeight: 38 },
@@ -548,6 +577,8 @@ export const s = sheet(() => ({
   emptyTitle: { ...text('title'), color: colors.ink, textAlign: 'center' },
   emptyText: { ...text('bodySm'), color: colors.muted, textAlign: 'center' },
   emptyAction: { marginTop: space.lg, alignSelf: 'stretch' },
+  summary: { backgroundColor: colors.hero, borderRadius: radius.card, overflow: 'hidden', padding: space.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: currentScheme() === 'dark' ? colors.line : colors.hero },
+  heroPattern: { position: 'absolute', width: 160, height: 160, top: -space.lg, right: -space.lg, opacity: 0.12 },
   motif: { overflow: 'hidden' },
   bars: { gap: space.lg },
   barRow: { gap: space.xs },
@@ -566,8 +597,11 @@ export const s = sheet(() => ({
   tabPillOn: { backgroundColor: colors.secondaryContainer },
   tabText: { ...text('labelSm'), color: colors.muted },
   tabTextOn: { color: colors.ink, fontFamily: text('title').fontFamily },
-  fabWrap: { marginTop: -space.xl, marginHorizontal: space.xs },
-  fab: { width: size.fab, height: size.fab, ...bubble('lg'), backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', ...floatShadow('fab') },
+  tabHighlight: { color: colors.primary },
+  badge: { position: 'absolute', top: -space.xxs, right: 0, minWidth: space.xl, paddingHorizontal: space.xs, borderRadius: radius.pill, backgroundColor: colors.secondaryContainer, color: colors.onSecondaryContainer, ...text('overline'), textAlign: 'center' },
+  badgeOn: { backgroundColor: colors.action, color: brand.white },
+  fabWrap: { marginTop: -space.xxl, padding: space.xs, backgroundColor: colors.bg, borderRadius: radius.pill },
+  fab: { width: size.fab, height: size.fab, borderRadius: radius.pill, backgroundColor: colors.action, alignItems: 'center', justifyContent: 'center', ...floatShadow('fab') },
 }));
 
 /** Shared text styles. */

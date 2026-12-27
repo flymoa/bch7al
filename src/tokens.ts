@@ -5,12 +5,22 @@
 // can never drift apart. Plain data only: safe to import from Node scripts.
 
 // ---------------------------------------------------------------- colour
-// Blue and white only. No green, no red, no yellow — not even for "good / bad" prices.
+// Majorelle actions, night summaries and contrasting price badges.
 // Price direction is carried by weight + fill + an arrow + a word, never by hue alone.
 
 export const palette = {
   light: {
     // brand
+    action: '#3046DC',
+    suggestion: '#E4E5FF',
+    suggestionText: '#182059',
+    selectedStore: '#FFFFFF',
+    selectedStoreText: '#0E1340',
+    riseCard: '#1B204A',
+    riseAccent: '#FFAD96',
+    riseBadge: '#AB3827',
+    dropCard: '#DEF1FF',
+    dropBadge: '#ACDFEB',
     primary: '#2E3FD1', //            « Majorelle profond », 7.64:1 on white
     onPrimary: '#FFFFFF',
     primaryContainer: '#DFE0FF',
@@ -21,10 +31,10 @@ export const palette = {
     onHeroMuted: '#BDC2FF',
     heroRaised: '#232A6B',
     // surfaces (tonal, no shadows on lists)
-    bg: '#FFFFFF',
+    bg: '#F8F9FE',
     surface: '#FFFFFF',
     surfaceLow: '#FBF8FE',
-    surfaceContainer: '#F5F2F9',
+    surfaceContainer: '#F2F2F8',
     surfaceHigh: '#F0EDF3',
     surfaceHighest: '#EAE7ED',
     pressed: '#EAE7ED',
@@ -53,26 +63,36 @@ export const palette = {
     shadow: '#0E1340',
   },
   dark: {
+    action: '#304EE8',
+    suggestion: '#171D31',
+    suggestionText: '#B8C8FF',
+    selectedStore: '#1B2B68',
+    selectedStoreText: '#FFFFFF',
+    riseCard: '#1B2040',
+    riseAccent: '#FFAD96',
+    riseBadge: '#AB3827',
+    dropCard: '#10242B',
+    dropBadge: '#164548',
     primary: '#BDC2FF',
     onPrimary: '#00149E',
     primaryContainer: '#1C2EC5',
     onPrimaryContainer: '#DFE0FF',
-    hero: '#1C2EC5',
+    hero: '#0C1222',
     onHero: '#FFFFFF',
     onHeroMuted: '#DFE0FF',
-    heroRaised: '#3445D6',
-    bg: '#0F1129',
-    surface: '#0F1129',
-    surfaceLow: '#171A31',
-    surfaceContainer: '#1B1E35',
-    surfaceHigh: '#252840',
+    heroRaised: '#141B32',
+    bg: '#080B13',
+    surface: '#0B0E19',
+    surfaceLow: '#101421',
+    surfaceContainer: '#131724',
+    surfaceHigh: '#1D2335',
     surfaceHighest: '#30334C',
     pressed: '#30334C',
-    ink: '#E9E7F3',
-    muted: '#C7C5D1',
+    ink: '#F7F8FF',
+    muted: '#ABB3C8',
     faint: '#90909B',
     outline: '#90909B',
-    line: '#42455F',
+    line: '#292E40',
     secondaryContainer: '#353750',
     onSecondaryContainer: '#DFE0FF',
     sky: '#89CEFF',
@@ -104,8 +124,8 @@ export const pricePalette = {
     band: 'rgba(223,224,255,0.6)', motif: 'rgba(46,63,209,0.06)',
   },
   dark: {
-    upBg: '#E9E7F3', upFg: '#0F1129',
-    downBg: '#004C6E', downFg: '#C8E6FF',
+    upBg: '#402C20', upFg: '#FFBA78',
+    downBg: '#09332F', downFg: '#64E3C2',
     sameBg: '#252840', sameFg: '#C7C5D1',
     warnBorder: '#C7C5D1', warnFg: '#E9E7F3',
     upOnHeroBg: '#FFFFFF', upOnHeroFg: '#1C2EC5',
@@ -164,7 +184,7 @@ export const radius = { sm: 8, md: 12, card: 16, hero: 28, pill: 999 } as const;
 export const bulle = { lg: { r: 20, tail: 6 }, sm: { r: 12, tail: 4 }, hero: { r: 28, tail: 8 } } as const;
 
 export const size = {
-  screen: 20, //        horizontal screen margin
+  screen: 16, //        horizontal screen margin
   row: 64, //           list row height
   rowDense: 52,
   touch: 48, //         minimum tap target

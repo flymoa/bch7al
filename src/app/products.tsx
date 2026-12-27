@@ -4,7 +4,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, ScrollView, Text, View } from 'react-native';
 import { Icon } from '@/components/icon';
-import { Button, ChangeChip, Empty, Field, Pill, Row, Screen, ScreenTitle, openNewTrip, t } from '@/components/ui';
+import { Button, ChangeChip, Empty, Field, Pill, Row, Screen, ScreenTitle, Tile, openNewTrip, t } from '@/components/ui';
 import { countCatalog, listProducts, type ProductRow } from '@/db';
 import { basePrice, money, perUnit as per, plural } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
@@ -20,7 +20,7 @@ const SORTS: { key: Sort; label: string }[] = [
 ];
 
 export default function Products() {
-  useTheme();
+  const dark = useTheme().scheme === 'dark';
   const db = useSQLiteContext();
   const params = useLocalSearchParams<{ sort?: string }>();
   const [search, setSearch] = useState('');
@@ -78,11 +78,11 @@ export default function Products() {
       ) : (
         <>
           <View style={st.search}>
-            <View style={st.searchIcon}><Icon name="search" size={size.iconDense} color={colors.muted} /></View>
-            <Field accessibilityLabel="Chercher un produit" value={search} onChangeText={setSearch} placeholder="Chercher un produit" autoCorrect={false} returnKeyType="search" style={st.searchField} />
+            <View pointerEvents="none" style={st.searchIcon}><Icon name="search" size={size.iconDense} color={colors.muted} /></View>
+            <Field accessibilityLabel="Chercher un produit" value={search} onChangeText={setSearch} placeholder={dark ? "Chercher un produit, une marque…" : "Chercher un produit"} autoCorrect={false} returnKeyType="search" style={[st.searchField, dark && st.darkSearch]} />
           </View>
           <View>
-            <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={st.sorts}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.sorts}>
               {SORTS.map((x) => <Pill key={x.key} label={x.label} active={sort === x.key} onPress={() => setSort(x.key)} icon={x.key === 'moves' ? 'priceUp' : undefined} />)}
             </ScrollView>
           </View>
@@ -105,9 +105,10 @@ export default function Products() {
               const previous = p.prev_price === null ? null : `Précédent : ${money(p.prev_price)} DH${per(p.unit)}`;
               const details = `${plural(p.n, 'achat', 'achats')}${base ? ` · ${money(base.price)} DH/${base.base}` : ''}`;
               return (
-                <View style={[st.cell, index === 0 && st.cellFirst, index === shown.length - 1 && st.cellLast]}>
+                <View style={[st.cell, dark ? st.darkCell : [index === 0 && st.cellFirst, index === shown.length - 1 && st.cellLast]]}>
                   <Row
-                    first={index === 0}
+                    first={dark || index === 0}
+                    leading={dark ? <Tile text={p.name} /> : undefined}
                     label={`${p.name}, dernier prix : ${last}, ${details}${previous ? `, ${previous}` : ''}`}
                     onPress={() => router.push(`/product/${p.id}`)}
                     title={<Text style={t.name}>{p.name}</Text>}
@@ -139,6 +140,8 @@ const st = sheet(() => ({
   sorts: { gap: space.sm, paddingHorizontal: size.screen, paddingVertical: space.md },
   priceContext: { paddingHorizontal: size.screen, paddingBottom: space.sm },
   list: { paddingHorizontal: size.screen, paddingBottom: space.section },
+  darkSearch: { borderRadius: radius.pill, borderWidth: 1, borderColor: colors.line },
+  darkCell: { borderWidth: 1, borderColor: colors.line, borderRadius: radius.md, marginBottom: space.md },
   cell: { backgroundColor: colors.surfaceContainer, overflow: 'hidden' },
   cellFirst: { borderTopLeftRadius: radius.card, borderTopRightRadius: radius.card },
   cellLast: { borderBottomLeftRadius: radius.card, borderBottomRightRadius: radius.card },

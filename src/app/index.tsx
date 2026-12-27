@@ -74,7 +74,7 @@ export default function Home() {
   const empty = trips !== null && trips.length === 0;
 
   return (
-    <Screen tab="home">
+    <Screen tab="home" listSize={toBuy}>
       <ScrollView contentContainerStyle={st.content}>
         <View style={st.head}>
           <Mark size={36} />

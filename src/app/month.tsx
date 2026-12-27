@@ -2,12 +2,13 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import { FadeIn } from '@/components/motion';
-import { Bars, ChangeChip, Empty, Group, IconButton, PriceChip, Row, Screen, ScreenTitle, SectionHeader, Tile, openNewTrip, s as ui, t } from '@/components/ui';
+import { Bars, ChangeChip, Empty, Group, HeroPattern, IconButton, PriceChip, Row, Screen, ScreenTitle, SectionHeader, Tile, openNewTrip, s as ui, t } from '@/components/ui';
 import { listMonths, monthRecap, monthStats, weekSpend, type MonthRecap, type MonthStats } from '@/db';
 import { currentMonth, money, moneyShort, monthLabel, pct, pctChange, plural, qtyLabel } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
-import { bubble, colors, price as pc, sheet, text, useTheme } from '@/theme';
+import { colors, price as pc, sheet, text, useTheme } from '@/theme';
 import { radius, size, space } from '@/tokens';
 
 const WEEK_MAX = 72;
@@ -61,14 +62,13 @@ export default function Month() {
   const newer = i > 0 ? months[i - 1] : undefined;
   const vsPrev = pctChange(stats.prevTotal, stats.total);
   const prevName = monthLabel(older ?? month).replace(/ \d{4}$/, '').toLowerCase();
-  const maxWeek = Math.max(...weeks, 1);
-  const year = month.slice(0, 4) === currentMonth().slice(0, 4) ? '' : ' ' + month.slice(0, 4);
+
 
   return (
     <Screen tab="month">
       <ScreenTitle
         title="Ton mois"
-        meta={monthLabel(month).replace(/ \d{4}$/, '') + year}
+        meta={monthLabel(month)}
         right={
           <View style={st.switch}>
             <IconButton icon="back" label="Mois précédent" tone="surface" disabled={!older} onPress={() => older && setMonth(older)} />
@@ -78,9 +78,10 @@ export default function Month() {
       />
       <ScrollView contentContainerStyle={st.content}>
         <FadeIn>
-          <View style={st.hero} accessible accessibilityLabel={`${money(stats.total)} dirhams dépensés`}>
+          <View style={[ui.summary, st.hero]}>
+            <HeroPattern />
             <View style={st.heroRow}>
-              <Text style={st.heroTotal}>{moneyShort(stats.total)}</Text>
+              <Text style={st.heroTotal} adjustsFontSizeToFit numberOfLines={1}>{money(stats.total)}</Text>
               <Text style={st.heroUnit}>DH</Text>
             </View>
             <View style={st.heroMeta}>
@@ -99,23 +100,23 @@ export default function Month() {
         {recap.drop || recap.rise ? (
           <View style={st.tiles}>
             {recap.rise ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Ce qui a monté : ${recap.rise.name}`} onPress={() => router.push(`/product/${recap.rise!.id}`)} style={({ pressed }) => [st.tile, { backgroundColor: pc.upBg }, pressed && ui.pressedSoft]}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Ce qui a monté : ${recap.rise.name}`} onPress={() => router.push(`/product/${recap.rise!.id}`)} style={({ pressed }) => [st.tile, { backgroundColor: colors.riseCard }, pressed && ui.pressedSoft]}>
                 <View style={st.tileContent}>
-                  <Text style={[st.tileOver, { color: pc.upFg }]}>CE QUI A MONTÉ</Text>
-                  <Text style={[st.tileName, { color: pc.upFg }]}>{recap.rise.name}</Text>
-                  <Text style={[st.tileMeta, { color: pc.upFg }]}>{money(recap.rise.before)} → {money(recap.rise.now)} DH</Text>
+                  <Text style={[st.tileOver, { color: colors.riseAccent }]}>CE QUI A MONTÉ</Text>
+                  <Text style={[st.tileName, { color: colors.onHero }]}>{recap.rise.name}</Text>
+                  <Text style={[st.tileMeta, { color: colors.onHero }]}>{money(recap.rise.before)} → {money(recap.rise.now)} DH</Text>
                 </View>
-                <Text style={[st.tileNum, { color: pc.upFg }]}>▲ +{pct(recap.rise.change)}</Text>
+                <Text style={[st.tileNum, { color: colors.onHero, backgroundColor: colors.riseBadge }]}>▲ +{pct(recap.rise.change)}</Text>
               </Pressable>
             ) : null}
             {recap.drop ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Bonne surprise : ${recap.drop.name}`} onPress={() => router.push(`/product/${recap.drop!.id}`)} style={({ pressed }) => [st.tile, { backgroundColor: pc.downBg }, pressed && ui.pressedSoft]}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Bonne surprise : ${recap.drop.name}`} onPress={() => router.push(`/product/${recap.drop!.id}`)} style={({ pressed }) => [st.tile, { backgroundColor: colors.dropCard }, pressed && ui.pressedSoft]}>
                 <View style={st.tileContent}>
                   <Text style={[st.tileOver, { color: pc.downFg }]}>BONNE SURPRISE</Text>
                   <Text style={[st.tileName, { color: pc.downFg }]}>{recap.drop.name}</Text>
                   <Text style={[st.tileMeta, { color: pc.downFg }]}>{money(recap.drop.before)} → {money(recap.drop.now)} DH</Text>
                 </View>
-                <Text style={[st.tileNum, { color: pc.downFg }]}>▼ −{pct(recap.drop.change)}</Text>
+                <Text style={[st.tileNum, { color: pc.downFg, backgroundColor: colors.dropBadge }]}>▼ −{pct(recap.drop.change)}</Text>
               </Pressable>
             ) : null}
           </View>
@@ -148,16 +149,8 @@ export default function Month() {
           ) : null}
         </View>
 
-        <SectionHeader compact title="Par semaine" />
-        <View style={[st.card, st.weeks]} accessible accessibilityLabel={weeks.map((w, k) => `Semaine ${k + 1} : ${money(w)} DH`).join(', ')}>
-          {weeks.map((w, k) => (
-            <View key={k} style={st.week}>
-              <Text style={st.weekValue}>{w > 0 ? moneyShort(Math.round(w)) : '–'}</Text>
-              <View style={[st.weekBar, { height: space.xs + (w / maxWeek) * WEEK_MAX, backgroundColor: w === maxWeek && w > 0 ? colors.primary : colors.primaryContainer }]} />
-              <Text style={t.meta}>Sem. {k + 1}</Text>
-            </View>
-          ))}
-        </View>
+        <SectionHeader compact title="Dépenses par semaine" />
+        <WeeklySpend weeks={weeks} />
 
         <SectionHeader compact title="Là où part ton argent" />
         <Group>
@@ -171,6 +164,38 @@ export default function Month() {
         </Group>
       </ScrollView>
     </Screen>
+  );
+}
+
+function WeeklySpend({ weeks }: { weeks: number[] }) {
+  const peak = Math.max(...weeks, 1);
+  const width = 320;
+  const step = width / weeks.length;
+  const points = weeks.map((v, i) => ({ x: step * (i + 0.5), y: space.sm + WEEK_MAX * (1 - v / peak) }));
+  const line = points.map(({ x, y }, i) => `${i ? 'L' : 'M'}${x} ${y}`).join(' ');
+  const bottom = WEEK_MAX + space.lg;
+  return (
+    <View style={st.weekCard} accessible accessibilityLabel={weeks.map((w, k) => `Semaine ${k + 1} : ${money(w)} DH`).join(', ')}>
+      <Svg width="100%" height={bottom} viewBox={`0 0 ${width} ${bottom}`} preserveAspectRatio="none">
+        <Defs>
+          <LinearGradient id="spending" x1="0%" y1="0%" x2="0%" y2="100%">
+            <Stop offset="0%" stopColor={pc.chartAccent} stopOpacity={0.22} />
+            <Stop offset="100%" stopColor={pc.chartAccent} stopOpacity={0} />
+          </LinearGradient>
+        </Defs>
+        <Path d={`${line} L${width - step / 2} ${bottom} L${step / 2} ${bottom} Z`} fill="url(#spending)" />
+        <Path d={line} fill="none" stroke={pc.chartAccent} strokeWidth={2} />
+        {points.map(({ x, y }) => <Circle key={x} cx={x} cy={y} r={4} fill={colors.surface} stroke={pc.chartAccent} strokeWidth={2} />)}
+      </Svg>
+      <View style={st.weeks}>
+        {weeks.map((w, k) => (
+          <View key={k} style={st.week}>
+            <Text style={t.meta}>Sem. {k + 1}</Text>
+            <Text adjustsFontSizeToFit numberOfLines={1} style={st.weekValue}>{w > 0 ? moneyShort(Math.round(w)) : '–'}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
   );
 }
 
@@ -188,30 +213,30 @@ const st = sheet(() => ({
   pad: { paddingHorizontal: size.screen },
   content: { paddingHorizontal: size.screen, paddingBottom: space.section, gap: space.md },
   switch: { flexDirection: 'row', gap: space.sm },
-  hero: { backgroundColor: colors.hero, ...bubble('hero'), padding: space.xxl, gap: space.sm },
+  hero: { padding: space.xl, gap: space.sm },
   heroRow: { flexDirection: 'row', alignItems: 'baseline', gap: space.sm },
-  heroTotal: { ...text('priceHero'), color: colors.onHero },
+  heroTotal: { flexShrink: 1, ...text('display'), color: colors.onHero },
   heroUnit: { ...text('title'), color: colors.onHeroMuted },
-  heroMeta: { flexDirection: 'row', alignItems: 'center', gap: space.md, flexWrap: 'wrap' },
+  heroMeta: { alignItems: 'flex-start', gap: space.sm },
   heroText: { ...text('bodySm'), color: colors.onHeroMuted, flexShrink: 1 },
   split: { gap: space.sm, marginTop: space.md, paddingTop: space.md, borderTopWidth: 1, borderTopColor: colors.heroRaised },
   splitTitle: { ...text('titleSm'), color: colors.onHero },
   splitLine: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   tiles: { gap: space.sm },
-  tile: { ...bubble('lg'), padding: space.md, gap: space.sm, flexDirection: 'row', alignItems: 'center' },
+  tile: { borderRadius: radius.md, padding: space.md, gap: space.sm, flexDirection: 'row', alignItems: 'center' },
   tileContent: { flex: 1, minWidth: 0, gap: space.xxs },
   tileOver: { ...text('overline') },
   tileName: { ...text('title') },
-  tileNum: { ...text('title'), flexShrink: 0 },
+  tileNum: { ...text('titleSm'), paddingVertical: space.xxs, paddingHorizontal: space.sm, borderRadius: radius.pill },
   tileMeta: { ...text('caption') },
   sub: { paddingHorizontal: space.xs },
-  infl: { flexDirection: 'row', alignItems: 'center', gap: space.lg, paddingHorizontal: space.xs },
-  inflNum: { ...text('display'), color: colors.ink },
+  infl: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
+  inflNum: { ...text('headline'), color: colors.ink },
   card: { backgroundColor: colors.surfaceContainer, borderRadius: radius.card, padding: space.lg, gap: space.lg },
   strong: { fontFamily: text('title').fontFamily, color: colors.ink },
-  weeks: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: space.md },
+  weekCard: { paddingVertical: space.md, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
+  weeks: { flexDirection: 'row' },
   week: { flex: 1, alignItems: 'center', gap: space.xs },
   weekValue: { ...text('priceUnit'), color: colors.ink },
-  weekBar: { width: '70%', borderTopLeftRadius: radius.sm, borderTopRightRadius: radius.sm },
   gap: { marginTop: space.section },
 }));
