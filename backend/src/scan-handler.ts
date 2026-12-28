@@ -8,7 +8,7 @@ export interface ScanQuotaRpc {
   beginScan(uid: string, requestId: string): Promise<BeginResult>;
   reserveProviderAttempt(uid: string, requestId: string, lease: string, ordinal: number, model: string, inputTokenUpperBound: number): Promise<AttemptResult>;
   settleProviderAttempt(uid: string, requestId: string, lease: string, ordinal: number): Promise<boolean>;
-  finishScan(uid: string, requestId: string, lease: string): Promise<boolean>;
+  finishScan(uid: string, requestId: string, lease: string, refundConfirmedFailure?: boolean): Promise<boolean>;
 }
 export interface ScanConfig extends FirebaseConfig {
   SCAN_ENABLED: string;
@@ -141,6 +141,9 @@ export function createScanHandler(verify: Verify = authenticateFirebaseRequest, 
         throw quotaError(begin.reason);
       }
       let ordinal = 0;
+      let providerErrorSeen = false;
+      let uncertainOrSuccessful = false;
+      let extractionSucceeded = false;
       const transport: typeof callGemini = async (body, apiKey, ms) => {
         const stop = Date.now() + ms;
         if (request.signal.aborted || bound < reservationFloor(body)) return gate('scan_unavailable', 503);
@@ -162,7 +165,15 @@ export function createScanHandler(verify: Verify = authenticateFirebaseRequest, 
           if (permit.attemptNumber !== ordinal || Date.now() >= permit.permitExpiresAt ||
               remaining <= 0 || request.signal.aborted) return gate('scan_unavailable', 503);
           // No prompt, model URL or key from the incoming request ever reaches Google.
-          const result = await provider(body, apiKey, remaining);
+          let result: Awaited<ReturnType<typeof callGemini>>;
+          try {
+            result = await provider(body, apiKey, remaining);
+            uncertainOrSuccessful = true;
+          } catch (error) {
+            if (error instanceof GeminiError && error.status !== 408) providerErrorSeen = true;
+            else uncertainOrSuccessful = true;
+            throw error;
+          }
           const used = result?.usage?.total_input_tokens;
           if (Number.isSafeInteger(used) && used >= 0) {
             console.info('[pilot usage]', model, 'input_tokens', used, 'reserved', bound);
@@ -178,11 +189,13 @@ export function createScanHandler(verify: Verify = authenticateFirebaseRequest, 
       };
       try {
         const result = await geminiRead(input.image, 'image/jpeg', key, input.preferred, transport, stateFor(auth.uid));
+        extractionSucceeded = true;
         return response({ receipt: result });
       } finally {
-        // A failed finish cannot refund an attempt or unlock an outstanding permit;
-        // bounded lease expiry handles recovery, and a valid scan result is preserved.
-        try { await quota.finishScan(auth.uid, input.requestId, begin.lease); } catch { /* no sensitive logs */ }
+        // Refund the logical count only when every attempted provider call returned a definite error.
+        // Ambiguous calls, successful provider responses and provider permits stay charged.
+        const refund = !extractionSucceeded && providerErrorSeen && !uncertainOrSuccessful;
+        try { await quota.finishScan(auth.uid, input.requestId, begin.lease, refund); } catch { /* no sensitive logs */ }
       }
     } catch (e) {
       if (e instanceof ScanGateError) return failure(e.code, e.status);

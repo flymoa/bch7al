@@ -13,7 +13,8 @@ export default { async fetch(request, env) {
   if (args.op === 'begin') return Response.json(await stub.beginScan(args.uid,args.id));
   if (args.op === 'attempt') return Response.json(await stub.reserveProviderAttempt(args.uid,args.id,args.lease,args.ordinal,args.model,100));
   if (args.op === 'settle') return Response.json(await stub.settleProviderAttempt(args.uid,args.id,args.lease,args.ordinal));
-  if (args.op === 'finish') return Response.json(await stub.finishScan(args.uid,args.id,args.lease));
+  if (args.op === 'finish') return Response.json(await stub.finishScan(args.uid,args.id,args.lease,args.refund));
+  if (args.op === 'remaining') return Response.json(await stub.remaining(args.uid));
   return new Response(null,{status:404});
 } };
 `;
@@ -96,6 +97,13 @@ async function publicCall(op,args) {
   assert.equal(response.status,200);return response.json();
 }
 try {
+  const failed = {uid:'refund-test-user',id:crypto.randomUUID()};
+  const lease = await publicCall('begin',failed); assert.ok(lease.allowed);
+  const failure = {...failed,lease:lease.lease};
+  assert.ok((await publicCall('attempt',{...failure,ordinal:1,model:models[0]})).allowed);
+  assert.ok(await publicCall('settle',{...failure,ordinal:1}));
+  assert.ok(await publicCall('finish',{...failure,refund:true}));
+  assert.deepEqual(await publicCall('remaining',failed),{daily:5,monthly:20,dailyUsed:0,monthlyUsed:0});
   for(const uid of ['synthetic-owner','new-installation-a','new-installation-b']) {
     for(let n=0;n<(uid==='synthetic-owner'?6:5);n++) {
       const args={uid,id:crypto.randomUUID()};

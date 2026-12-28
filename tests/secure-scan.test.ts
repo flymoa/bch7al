@@ -11,7 +11,7 @@ const extraction = JSON.stringify({store:'BIM',date:null,total:10,article_count:
   items:[{n:'LAIT',q:2,k:false,p:5,t:10}]});
 const reply = {status:'completed',steps:[{type:'model_output',content:[{type:'text',text:extraction}]}]};
 let uid = 0;
-function setup(options: { deny?: 'user_daily'|'duplicate'; denyModel?: boolean; failFirst?: boolean; failSettle?: boolean; ambiguous?: boolean; expired?: boolean } = {}) {
+function setup(options: { deny?: 'user_daily'|'duplicate'; denyModel?: boolean; failFirst?: boolean; failAll?: 'provider'|'network'; failSettle?: boolean; ambiguous?: boolean; expired?: boolean } = {}) {
   const events: string[] = [];
   const user = 'synthetic-' + ++uid;
   const quota: ScanQuotaRpc = {
@@ -27,7 +27,7 @@ function setup(options: { deny?: 'user_daily'|'duplicate'; denyModel?: boolean; 
       return {allowed:true,attemptNumber:n,permitExpiresAt:Date.now()+(options.expired?-1:5000),dailyRemaining:4,monthlyRemaining:19};
     },
     async settleProviderAttempt(_u,_i,_l,n) {events.push('settle:'+n); return !options.failSettle;},
-    async finishScan() {events.push('finish'); return true;}
+    async finishScan(_u,_i,_l,refund) {events.push(refund ? 'refund' : 'finish'); return true;}
   };
   const handler = createScanHandler(async request => request.headers.get('Authorization')==='Bearer synthetic'
     ? {ok:true,uid:user,appId:'synthetic'} : {ok:false,status:401,error:'unauthorized'},
@@ -36,6 +36,8 @@ function setup(options: { deny?: 'user_daily'|'duplicate'; denyModel?: boolean; 
       const b=body as {model:string;store:boolean;input:{type:string;data?:string}[]};
       assert.equal(b.store,false); assert.equal(b.input[1].data,image);
       events.push('provider:'+b.model);
+      if(options.failAll === 'provider') throw new GeminiError('synthetic unavailable',503);
+      if(options.failAll === 'network') throw new Error('synthetic network failure');
       if(options.failFirst && b.model===GEMINI_MODELS[0]) throw new GeminiError('synthetic provider quota',429);
       return reply;
     });
@@ -66,6 +68,10 @@ async function main() {
   assert.deepEqual(body.receipt,{...geminiToReceipt(extraction),model:GEMINI_MODELS[1]});
   assert.deepEqual(s.events,['begin','reserve:1:'+GEMINI_MODELS[0],'provider:'+GEMINI_MODELS[0],'settle:1',
     'reserve:2:'+GEMINI_MODELS[1],'provider:'+GEMINI_MODELS[1],'settle:2','finish']);
+  s=setup({failAll:'provider'}); assert.equal((await s.request()).status,503);
+  assert.equal(s.events.at(-1), 'refund');
+  s=setup({failAll:'network'}); assert.equal((await s.request()).status,503);
+  assert.equal(s.events.at(-1), 'finish');
   s=setup({denyModel:true}); assert.equal((await s.request()).status,200);
   assert.deepEqual(s.events,['begin','reserve:1:'+GEMINI_MODELS[0],'reserve:1:'+GEMINI_MODELS[1],
     'provider:'+GEMINI_MODELS[1],'settle:1','finish']);

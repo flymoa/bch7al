@@ -45,8 +45,8 @@ export class ScanQuota extends DurableObject<Env> {
   async settleProviderAttempt(uid: string, requestId: string, lease: string, ordinal: number) {
     return this.policy.settleAttempt(await quotaUserKey(uid), requestId, lease, ordinal);
   }
-  async finishScan(uid: string, requestId: string, lease: string) {
-    return this.policy.finish(await quotaUserKey(uid), requestId, lease);
+  async finishScan(uid: string, requestId: string, lease: string, refundConfirmedFailure = false) {
+    return this.policy.finish(await quotaUserKey(uid), requestId, lease, refundConfirmedFailure);
   }
   async remaining(uid: string) {
     return this.policy.remaining(await quotaUserKey(uid), isUnlimitedPilot(this.env, uid));
