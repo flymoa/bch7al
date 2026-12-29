@@ -1,0 +1,43 @@
+name: Validate Play bundle
+on:
+  push:
+    branches: [codex/google-play-readiness]
+    paths-ignore: ['docs/**', 'README.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: play-build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      EAS_BUILD_PROFILE: production
+      EXPO_PUBLIC_BCH7AL_SCANNER: local
+      EXPO_PUBLIC_BCH7AL_RUNTIME_DIAGNOSTICS: 'false'
+      EXPO_PUBLIC_BCH7AL_PRIVACY_URL: https://flymoa.github.io/bch7al/
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+      - run: npx expo prebuild -p android --no-install
+      - run: python3 scripts/check-android.py android/app/src/main/AndroidManifest.xml
+      - name: Compile a disposable test bundle with the template debug certificate
+        working-directory: android
+        run: ./gradlew :app:bundleRelease --no-daemon
+      - name: Verify merged manifest and 16 KB native segment alignment
+        run: |
+          manifest=$(find android/app/build/intermediates/merged_manifests/release -name AndroidManifest.xml -print -quit)
+          python3 scripts/check-android.py "$manifest" --merged
+          python3 scripts/check-bundle.py android/app/build/outputs/bundle/release/app-release.aab

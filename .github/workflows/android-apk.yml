@@ -47,32 +47,15 @@ jobs:
           npm test
           npx tsx scripts/design-doc.ts --check
 
-      - name: Prepare required Firebase configuration
-        env:
-          FIREBASE_CONFIG: ${{ secrets.BCH7AL_FIREBASE_CONFIG }}
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const packageName = require('./app.json').expo.android.package;
-          if (!process.env.FIREBASE_CONFIG) throw new Error('Missing BCH7AL_FIREBASE_CONFIG; refusing to publish a nonfunctional scan build');
-          const config = JSON.parse(process.env.FIREBASE_CONFIG);
-          if (config.project_info?.project_id !== 'bch7al-security' ||
-              !config.client?.some(c => c.client_info?.android_client_info?.package_name === packageName)) {
-            throw new Error('Firebase project or package mismatch');
-          }
-          fs.writeFileSync('google-services.json', JSON.stringify(config));
-          NODE
-
       - name: Generate the Android project
         run: npx expo prebuild --platform android --no-install
 
       - name: Build APK
         working-directory: android
         env:
-          EXPO_PUBLIC_BCH7AL_SCAN_URL: https://bch7al-api.roomleft-usb-scanner.workers.dev/scan
+          EXPO_PUBLIC_BCH7AL_SCANNER: local
+          EXPO_PUBLIC_BCH7AL_PRIVACY_URL: https://flymoa.github.io/bch7al/
           EXPO_PUBLIC_BCH7AL_RUNTIME_DIAGNOSTICS: 'false'
-        # Code shrinking (R8) is off: it renames classes that Google's on-device text
-        # recognition looks up by name, which made receipt scanning crash.
         run: ./gradlew assembleRelease --no-daemon "-Pandroid.kotlinVersion=$KOTLIN_VERSION" -PreactNativeArchitectures=arm64-v8a,armeabi-v7a -Pandroid.enableMinifyInReleaseBuilds=false -Pandroid.enableShrinkResourcesInReleaseBuilds=false
 
       - name: Verify embedded JS bundle
@@ -83,7 +66,7 @@ jobs:
           with ZipFile('android/app/build/outputs/apk/release/app-release.apk') as apk:
               bundle = apk.getinfo('assets/index.android.bundle')
               assert bundle.file_size > 0, 'Missing or empty JS bundle'
-              assert b'https://bch7al-api.roomleft-usb-scanner.workers.dev/scan' in apk.read(bundle), 'Missing pinned pilot endpoint'
+              assert b'Bch7alReceiptReader' in apk.read(bundle), 'Missing local reader'
               print('Embedded JavaScript bundle verified:', bundle.file_size, 'bytes')
           PY
       - name: Verify APK signing certificate

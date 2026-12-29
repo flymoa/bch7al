@@ -1,24 +1,32 @@
-name: Receipt change checks
+name: Release checks
 on:
   pull_request:
+  push:
     branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --legacy-peer-deps
-      - run: npx tsc --noEmit
-      - run: npx expo lint
+      - run: npm ci
+      - run: npx expo install --check
+      - run: npm run typecheck
+      - run: npm run lint
       - run: npm test
-      - run: node --experimental-strip-types backend/tests/quota.test.ts
-      - run: npx tsx backend/tests/credits.test.ts
+      - run: node tests/dependency-smoke.cjs
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run test:db-performance
-      - run: npx tsx scripts/design-doc.ts --check
+      - run: npm run design:doc -- --check
+      - run: npx expo prebuild --platform android --no-install
+      - run: python3 scripts/check-android.py android/app/src/main/AndroidManifest.xml
+      - run: npx expo export --platform android

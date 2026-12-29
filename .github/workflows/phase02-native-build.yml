@@ -78,17 +78,21 @@ jobs:
           fs.writeFileSync('google-services.json', JSON.stringify(fixture));
           NODE
       - name: Generate Android project
+        env:
+          EXPO_PUBLIC_BCH7AL_SCANNER: ${{ steps.firebase.outputs.runtime == 'true' && 'private-gemini' || 'local' }}
         run: npx expo prebuild --platform android --no-install
       - name: Build standalone test APK (arm64)
         working-directory: android
         shell: bash
         env:
+          EXPO_PUBLIC_BCH7AL_SCANNER: ${{ steps.firebase.outputs.runtime == 'true' && 'private-gemini' || 'local' }}
           EXPO_PUBLIC_BCH7AL_SCAN_URL: https://bch7al-api.roomleft-usb-scanner.workers.dev/scan
           EXPO_PUBLIC_BCH7AL_RUNTIME_DIAGNOSTICS: ${{ steps.firebase.outputs.runtime }}
         run: |
           set -euo pipefail
           ./gradlew assembleRelease --no-daemon "-Pandroid.kotlinVersion=$KOTLIN_VERSION" -PreactNativeArchitectures=arm64-v8a --stacktrace 2>&1 | tee ../android-build.log
       - name: Verify embedded JS bundle
+        if: steps.firebase.outputs.runtime == 'true'
         shell: bash
         run: |
           python3 - <<'PY'
