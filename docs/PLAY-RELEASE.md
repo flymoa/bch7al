@@ -15,7 +15,7 @@ The public Android build uses Google ML Kit’s bundled Latin text model. It wor
 - [x] Type checking, lint, app tests and Android JS export. Production config rejects a remote scan URL, private scanner mode, active diagnostics and an incorrect policy URL.
 - [x] Automatic Android backup disabled and cloud and device-transfer exclusions generated. Camera, internet and vibration remain in the prebuild manifest. Audio recording, overlays and legacy storage permissions are blocked. Verify the merged manifest for every final bundle.
 - [x] [French store copy and reviewer instructions](play/listing.md), [icon](play/icon.png), [feature graphic](play/feature.png) and [French policy](play/privacy.html) prepared.
-- [ ] Verify [Android bundle checks](https://github.com/flymoa/bch7al/actions/workflows/play-bundle.yml). CI publishes an unsigned production build and its SHA-256 for local signing.
+- [x] The unsigned production build passed the manifest and native library checks. The upload-signed AAB for version 4.0.5 (code 1) passed signature verification, certificate matching, bundletool validation and the 16 KB packaging check. [GitHub build](https://github.com/flymoa/bch7al/actions/runs/52532484106)
 - [ ] Review [emulator screenshots and offline receipt recognition](https://github.com/flymoa/bch7al/actions/workflows/play-screenshots.yml). Only its disposable checkout contains synthetic data. Verify the final listing screens match the Play-installed app.
 
 ## Before the first upload
