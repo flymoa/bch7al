@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.bch7al.reader'
+version = '1.0.0'
+android {
+  namespace 'app.bch7al.reader'
+}
+
+dependencies {
+  // Bundle the Latin recognizer so a first scan also works offline.
+  implementation 'com.google.mlkit:text-recognition:16.0.1'
+}

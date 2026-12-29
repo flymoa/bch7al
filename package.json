@@ -1,16 +1,15 @@
 {
   "name": "bch7al",
-  "version": "4.0.4",
+  "version": "4.0.5",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo-google-fonts/ibm-plex-sans-arabic": "^0.4.2",
     "@expo-google-fonts/kufam": "^0.4.1",
     "@expo/vector-icons": "^15.1.1",
-    "@infinitered/react-native-mlkit-text-recognition": "^5.0.1",
     "@react-native-firebase/app": "27.2.0",
     "@react-native-firebase/app-check": "27.2.0",
     "@react-native-firebase/auth": "27.2.0",
-    "expo": "~58.1.4",
+    "expo": "~58.1.5",
     "expo-camera": "~58.0.15",
     "expo-constants": "~58.0.16",
     "expo-document-picker": "~58.0.5",
@@ -18,11 +17,11 @@
     "expo-font": "~58.0.12",
     "expo-image-manipulator": "~58.0.16",
     "expo-image-picker": "~58.0.10",
-    "expo-linking": "~58.0.17",
-    "expo-router": "~58.1.1",
-    "expo-sharing": "~58.0.24",
-    "expo-splash-screen": "~58.0.15",
-    "expo-sqlite": "~58.0.19",
+    "expo-linking": "~58.0.18",
+    "expo-router": "~58.1.2",
+    "expo-sharing": "~58.0.25",
+    "expo-splash-screen": "~58.0.16",
+    "expo-sqlite": "~58.0.20",
     "expo-status-bar": "~58.0.6",
     "expo-system-ui": "~58.0.7",
     "phosphor-react-native": "^3.0.6",
@@ -31,7 +30,7 @@
     "react-native": "0.88.2",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.31.0",
-    "react-native-svg": "^15.16.0",
+    "react-native-svg": "15.16.0",
     "react-native-web": "^0.21.4",
     "sql.js": "^1.13.0"
   },
@@ -39,6 +38,7 @@
     "@types/react": "~19.3.0",
     "eslint": "^9.39.5",
     "eslint-config-expo": "~58.0.4",
+    "tsx": "4.23.16",
     "typescript": "~6.0.3",
     "wrangler": "^4.176.0"
   },
@@ -50,12 +50,13 @@
     "typecheck": "tsc --noEmit",
     "build:apk": "eas build -p android --profile preview",
     "lint": "expo lint",
-    "test": "npx tsx tests/db.test.ts && npx tsx tests/receipt.test.ts && npx tsx tests/gemini.test.ts && npx tsx tests/pricing.test.ts && npx tsx tests/products.test.ts && npx tsx tests/firebase-security.test.ts",
-    "design:doc": "npx tsx scripts/design-doc.ts",
-    "test:db-performance": "npx tsx tests/db-performance.ts"
+    "test": "tsx tests/db.test.ts && tsx tests/receipt.test.ts && tsx tests/gemini.test.ts && tsx tests/pricing.test.ts && tsx tests/products.test.ts && tsx tests/firebase-security.test.ts && tsx tests/secure-scan.test.ts && tsx tests/pilot.test.ts && tsx tests/release.test.ts",
+    "design:doc": "tsx scripts/design-doc.ts",
+    "test:db-performance": "tsx tests/db-performance.ts",
+    "test:backend": "tsx backend/tests/firebase-auth.test.ts && tsx backend/tests/quota.test.ts && tsx backend/tests/credits.test.ts && node backend/tests/quota-worker.test.mjs && node backend/tests/release-gate.test.mjs && cd backend && bash tests/disabled-scan.sh"
   },
   "private": true,
-  "description": "Personal Android app to record every grocery trip and build your own price history. All data stays on the phone (SQLite), no account, no internet needed.",
+  "description": "Offline grocery and price history with optional online receipt scanning.",
   "directories": {
     "doc": "docs",
     "test": "tests"
@@ -63,5 +64,16 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs"
+  "type": "commonjs",
+  "overrides": {
+    "@firebase/firestore": {
+      "@grpc/grpc-js": "1.14.7"
+    },
+    "react-native-svg": {
+      "css-select": "7.0.0"
+    },
+    "@expo/fingerprint": {
+      "minimatch": "11.0.30"
+    }
+  }
 }

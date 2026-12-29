@@ -9,6 +9,7 @@ import Svg, { Path } from 'react-native-svg';
 import { Alert } from '@/alert';
 import { Icon } from '@/components/icon';
 import { Button } from '@/components/ui';
+import { privateScan } from '@/security/secure-scan';
 import { setPendingPhoto } from '@/scan';
 import { bubble, colors, fonts, sheet, text, useTheme } from '@/theme';
 import { brand, bulle, radius, size, space } from '@/tokens';
@@ -45,7 +46,7 @@ export default function Camera() {
         <View style={st.askBox}>
           <Icon name="camera" size={size.iconEmpty} color={colors.primary} weight="duotone" duotone={colors.primaryContainer} />
           <Text style={st.askTitle}>Autorise l'appareil photo</Text>
-          <Text style={st.askText}>Pour scanner tes tickets de caisse, la photo est envoyée à Gemini avec ta clé API.</Text>
+          <Text style={st.askText}>{privateScan ? 'Utilise uniquement un ticket fictif pour tester Gemini via Cloudflare.' : 'Photographie ton ticket pour le lire sur ce téléphone, même hors connexion.'}</Text>
           <Button label="Autoriser" icon="camera" onPress={requestPerm} style={st.stretch} />
           <Button label="Choisir une photo à la place" kind="quiet" icon="gallery" onPress={() => router.replace('/trip/new?scan=gallery')} style={st.stretch} />
         </View>

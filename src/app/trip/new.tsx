@@ -17,7 +17,9 @@ import { Button, CheckChip, Field, Group, IconButton, Pill, PriceChip, Screen, T
 import { addAlias, findProduct, getPref, getTrip, listProducts, listReceiptAliases, listStores, saveTrip, setPref, type ProductRow } from '@/db';
 import { addDays, cleanName, dh, hasArabicLetters, longDate, money, parseNumber, perUnit, plural, productConflict, productKey, qty as fmtQty, qtyLabel, todayIso, verdict } from '@/format';
 import { receiptMemory } from '@/receipt-matching';
-import { readPhoto, scanAvailable, scanReceipt, type Photo, type ScanResult } from '@/scan';
+import { authorizeScan, disclosure } from '@/security/consent';
+import { privateScan, secureScanConfigured } from '@/security/secure-scan';
+import { takePendingPhoto, readPhoto, scanAvailable, scanReceipt, type Photo, type ScanResult } from '@/scan';
 import { useSQLiteContext } from '@/sqlite';
 import { bubble, colors, DEFAULT_STORES, floatShadow, price as pc, sheet, text, UNITS, useTheme } from '@/theme';
 import { radius, size, space } from '@/tokens';
@@ -389,8 +391,27 @@ export default function TripForm() {
     setScanning(true);
     setScanStage(null);
     try {
-      const model = await getPref(db, 'geminiModel');
-      const res = source === 'retry' ? (lastPhoto.current ? await readPhoto(lastPhoto.current, model, setScanStage) : null) : await scanReceipt(source, model, setScanStage);
+      if ((privateScan && !secureScanConfigured) || !scanAvailable) {
+        takePendingPhoto();
+        setSetupOpen(true);
+        setError('Lecture en ligne indisponible. Ajoute tes articles à la main.');
+        return;
+      }
+      const allowed = !privateScan || await authorizeScan(db, () => new Promise<boolean>(resolve => {
+        Alert.alert('Autoriser la lecture en ligne ?', disclosure, [
+          { text: 'Saisie manuelle', style: 'cancel', onPress: () => resolve(false) },
+          { text: 'J’accepte', onPress: () => resolve(true) },
+        ], { cancelable: true, onDismiss: () => resolve(false) });
+      }));
+      if (!allowed) {
+        takePendingPhoto();
+        lastPhoto.current = undefined;
+        setScan(null);
+        setSetupOpen(true);
+        return;
+      }
+      const model = privateScan ? await getPref(db, 'geminiModel') : null;
+      const res = source === 'retry' ? (lastPhoto.current ? await readPhoto(db, lastPhoto.current, model, setScanStage) : null) : await scanReceipt(db, source, model, setScanStage);
       if (!res) return;
       setScanStage('verification');
       if (res.photo) lastPhoto.current = res.photo;

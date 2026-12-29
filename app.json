@@ -15,7 +15,14 @@
       },
       "predictiveBackGestureEnabled": false,
       "googleServicesFile": "./google-services.json",
-      "package": "com.bch7al.app"
+      "package": "com.bch7al.app",
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
     },
     "scheme": "bch7al",
     "plugins": [
@@ -49,13 +56,16 @@
         "expo-image-picker",
         {
           "cameraPermission": "bch7al? utilise l'appareil photo pour lire tes tickets de caisse.",
-          "photosPermission": "bch7al? ouvre tes photos pour lire un ticket de caisse."
+          "photosPermission": "bch7al? ouvre tes photos pour lire un ticket de caisse.",
+          "microphonePermission": false
         }
       ],
       "@react-native-firebase/app",
       "@react-native-firebase/auth",
       "@react-native-firebase/app-check",
-      "expo-status-bar"
+      "expo-status-bar",
+      "./plugins/withPrivateData",
+      "./plugins/withAndroidCompiler"
     ],
     "web": {
       "output": "single",

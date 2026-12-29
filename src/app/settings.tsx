@@ -1,4 +1,6 @@
 // Réglages: backup first (data lives only on this phone), then budget, Gemini, appearance.
+import * as Linking from 'expo-linking';
+import { disclosure, hasConsent, saveConsent } from '@/security/consent';
 import Constants from 'expo-constants';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
@@ -12,12 +14,14 @@ import { FirebaseSecurityDiagnostic, firebaseDiagnosticEnabled } from '@/compone
 import { Icon, type IconName } from '@/components/icon';
 import { Button, Field, Pill, Screen, TopBar, t } from '@/components/ui';
 import { counts, exportCsv, getPref, importCsv, schemaInfo, setPref as savePref } from '@/db';
-import { getScanCredits, secureScanConfigured, type ScanCredits } from '@/security/secure-scan';
+import { privateScan, getScanCredits, secureScanConfigured, type ScanCredits } from '@/security/secure-scan';
 import { mergeCheckpointFile } from '@/merge-backup';
 import { longDate, money, parseNumber, plural, todayIso } from '@/format';
 import { useSQLiteContext } from '@/sqlite';
 import { colors, sheet, text, useTheme } from '@/theme';
 import { radius, size, space } from '@/tokens';
+
+const policyUrl = process.env.EXPO_PUBLIC_BCH7AL_PRIVACY_URL;
 
 function Section({ icon, title, children }: { icon: IconName; title: string; children: ReactNode }) {
   return (
@@ -44,6 +48,7 @@ export default function Settings() {
   const [lastBackup, setLastBackup] = useState<string | null>(null);
   const [hasMergeBackup, setHasMergeBackup] = useState(false);
   const [schema, setSchema] = useState<{ version: number; ok: boolean } | null>(null);
+  const [consented, setConsented] = useState(false);
   const [credits, setCredits] = useState<ScanCredits | null>(null);
 
   const readBudget = useCallback(() => getPref(db, 'budget').then((v) => {
@@ -90,9 +95,16 @@ export default function Settings() {
       refresh();
       let active = true;
       setCredits(null);
-      void getScanCredits().then(value => { if (active) setCredits(value); }).catch(() => {});
+      setConsented(false);
+      if (!privateScan) return;
+      void hasConsent(db).then(async allowed => {
+        if (!active || !allowed) return;
+        setConsented(true);
+        const balance = await getScanCredits(db);
+        if (active) setCredits(balance);
+      }).catch(() => {});
       return () => { active = false; };
-    }, [refresh]),
+    }, [db, refresh]),
   );
 
   const doExport = async () => {
@@ -213,34 +225,51 @@ export default function Settings() {
           </> : null}
         </Section>
 
-        <Section icon="scan" title="Lecture des tickets (Gemini)">
-          <View style={st.creditNumbers}>
-            <Text style={st.status}>{credits?.daily === null ? 'Tes scans effectués' : 'Tes scans restants'}</Text>
-            {credits ? <>
-              <View style={st.scanCards}>
-                {([
-                  { label: 'Aujourd’hui', remaining: credits.daily, used: credits.dailyUsed },
-                  { label: 'Ce mois', remaining: credits.monthly, used: credits.monthlyUsed },
-                ] as const).map(({ label, remaining, used }) => {
-                  const usage = used === undefined ? null : plural(used, 'scan effectué', 'scans effectués');
-                  const balance = remaining === null ? null : plural(remaining, 'scan restant', 'scans restants');
-                  return (
-                    <View key={label} style={st.scanCard} accessible accessibilityLabel={[label, balance, usage].filter(Boolean).join(', ')}>
-                      <Text style={st.scanLabel}>{label}</Text>
-                      <Text style={st.scanNumber}>{remaining ?? used ?? '—'}</Text>
-                      <Text style={st.scanLabel}>{remaining === null ? 'scans effectués' : 'scans restants'}</Text>
-                      {balance && usage ? <Text style={st.scanLabel}>{usage}</Text> : null}
-                    </View>
-                  );
-                })}
-              </View>
-              {credits.daily === null ? <Text style={t.meta}>Sans limite personnelle</Text> : null}
-            </> : <Text style={t.meta}>{secureScanConfigured ? 'Solde indisponible pour le moment' : 'Lecture sécurisée indisponible'}</Text>}
-          </View>
-          <Text style={t.meta}>Les limites du service restent applicables. Les photos sont envoyées à Google pour la lecture ; avec la formule gratuite, Google peut les utiliser pour améliorer ses services.</Text>
+        <Section icon="scan" title={privateScan ? 'Lecture des tickets (Gemini)' : 'Lecture et confidentialité'}>
+          <Text style={t.meta}>{privateScan ? disclosure : 'Ton téléphone lit les tickets sans envoyer les photos à un serveur. La lecture reconnaît les caractères latins. Vérifie les articles avant de les enregistrer.'}</Text>
+          {policyUrl?.startsWith('https://') ? (
+            <Button label="Politique de confidentialité" kind="outline" onPress={() =>
+              Linking.openURL(policyUrl).catch(() => Alert.alert('Impossible d’ouvrir le lien', policyUrl))
+            } />
+          ) : null}
+          {privateScan && (consented ? <>
+            <View style={st.creditNumbers}>
+              <Text style={st.status}>{credits?.daily === null ? 'Tes scans effectués' : 'Tes scans restants'}</Text>
+              {credits ? <>
+                <View style={st.scanCards}>
+                  {([
+                    { label: 'Aujourd’hui', remaining: credits.daily, used: credits.dailyUsed },
+                    { label: 'Ce mois', remaining: credits.monthly, used: credits.monthlyUsed },
+                  ] as const).map(({ label, remaining, used }) => {
+                    const usage = used === undefined ? null : plural(used, 'scan effectué', 'scans effectués');
+                    const balance = remaining === null ? null : plural(remaining, 'scan restant', 'scans restants');
+                    return (
+                      <View key={label} style={st.scanCard} accessible accessibilityLabel={[label, balance, usage].filter(Boolean).join(', ')}>
+                        <Text style={st.scanLabel}>{label}</Text>
+                        <Text style={st.scanNumber}>{remaining ?? used ?? '—'}</Text>
+                        <Text style={st.scanLabel}>{remaining === null ? 'scans effectués' : 'scans restants'}</Text>
+                        {balance && usage ? <Text style={st.scanLabel}>{usage}</Text> : null}
+                      </View>
+                    );
+                  })}
+                </View>
+                {credits.daily === null ? <Text style={t.meta}>Sans limite personnelle</Text> : null}
+              </> : <Text style={t.meta}>{secureScanConfigured ? 'Solde indisponible pour le moment' : 'Lecture sécurisée indisponible'}</Text>}
+            </View>
+            <Button label="Retirer mon accord" kind="outline" onPress={async () => {
+              try {
+                await saveConsent(db, false);
+                setConsented(false);
+                setCredits(null);
+                Alert.alert('Accord retiré', 'Les prochains scans demanderont ton accord. Les demandes déjà envoyées ne sont pas annulées.');
+              } catch {
+                Alert.alert('Impossible de retirer ton accord', 'Réessaie dans un instant.');
+              }
+            }} />
+          </> : <Text style={t.meta}>La lecture en ligne est désactivée. Tu pourras donner ton accord au prochain scan.</Text>)}
         </Section>
 
-        {firebaseDiagnosticEnabled ? (
+        {privateScan && firebaseDiagnosticEnabled ? (
           <Section icon="scan" title="Avancé">
             <Pressable accessibilityRole="button" accessibilityState={{ expanded: diagnosticOpen }} onPress={() => setDiagnosticOpen(open => !open)} style={st.diagnostic}>
               <Text style={st.diagnosticLabel}>{diagnosticOpen ? 'Masquer' : 'Afficher'} le diagnostic Firebase</Text>
@@ -252,7 +281,7 @@ export default function Settings() {
 
         <View style={st.about}>
           <Mark size={28} />
-          <Text style={t.meta}>bch7al? · version {Constants.expoConfig?.version ?? '4.0.4'}{schema ? ` · base v${schema.version}${schema.ok ? '' : ' (à réparer)'}` : ''}</Text>
+          <Text style={t.meta}>bch7al? · version {Constants.expoConfig?.version ?? '4.0.5'}{schema ? ` · base v${schema.version}${schema.ok ? '' : ' (à réparer)'}` : ''}</Text>
         </View>
       </ScrollView>
     </Screen>

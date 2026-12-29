@@ -8,10 +8,25 @@
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_BCH7AL_RUNTIME_DIAGNOSTICS": "false",
+        "EXPO_PUBLIC_BCH7AL_SCANNER": "local",
+        "EXPO_PUBLIC_BCH7AL_PRIVACY_URL": "https://flymoa.github.io/bch7al/"
       }
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "environment": "production",
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "EXPO_PUBLIC_BCH7AL_RUNTIME_DIAGNOSTICS": "false",
+        "EXPO_PUBLIC_BCH7AL_SCANNER": "local",
+        "EXPO_PUBLIC_BCH7AL_PRIVACY_URL": "https://flymoa.github.io/bch7al/"
+      },
+      "credentialsSource": "remote"
     }
   }
 }

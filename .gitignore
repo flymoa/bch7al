@@ -43,3 +43,12 @@ yarn-error.*
 # Local Firebase Android configuration; never commit credentials or tokens.
 /google-services.json
 /GoogleService-Info.plist
+
+# Build credentials and generated Cloudflare types
+*.keystore
+*.aab
+/credentials.json
+/backend/worker-configuration.d.ts
+.env
+.env.*
+!.env.example

@@ -1,13 +1,14 @@
-// Android: photograph or pick a receipt. Recognition is Gemini-only.
+import type { Db } from './db';
+import { requireNativeModule } from 'expo';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import type { ReceiptResult } from './receipt';
-import { secureScan, secureScanConfigured } from './security/secure-scan';
+import { parseReceipt, toRows, type OcrLine, type ReceiptResult } from './receipt';
+import { privateScan, secureScan, secureScanConfigured } from './security/secure-scan';
 import { newScanRequestId, ScanTransportError } from './security/scan-transport';
 
 export const scanAvailable = true;
 
-export type ScanResult = ReceiptResult & { engine: 'gemini'; warning?: string; model?: string; /** retained even when Gemini fails, to retry without taking another picture */ photo?: Photo };
+export type ScanResult = ReceiptResult & { engine: 'local' | 'gemini'; warning?: string; model?: string; /** retained even when Gemini fails, to retry without taking another picture */ photo?: Photo };
 
 export type Photo = { uri: string; base64?: string | null; mimeType?: string | null; scanRequestId?: string };
 
@@ -16,10 +17,10 @@ let pending: Photo | null = null;
 export function setPendingPhoto(p: Photo) { pending = p; }
 export function takePendingPhoto(): Photo | null { const p = pending; pending = null; return p; }
 
-export async function scanReceipt(source: 'camera' | 'gallery' | 'photo', geminiModel?: string | null, onStage?: (stage: 'preparation' | 'lecture') => void): Promise<ScanResult | null> {
+export async function scanReceipt(db: Db, source: 'camera' | 'gallery' | 'photo', geminiModel?: string | null, onStage?: (stage: 'preparation' | 'lecture') => void): Promise<ScanResult | null> {
   if (source === 'photo') {
     const photo = takePendingPhoto();
-    return photo ? readPhoto(photo, geminiModel, onStage) : null;
+    return photo ? readPhoto(db, photo, geminiModel, onStage) : null;
   }
   if (source === 'camera') {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -28,11 +29,25 @@ export async function scanReceipt(source: 'camera' | 'gallery' | 'photo', gemini
   const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.85, allowsEditing: true };
   const picked = source === 'camera' ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
   if (picked.canceled || !picked.assets?.length) return null;
-  return readPhoto(picked.assets[0], geminiModel, onStage);
+  return readPhoto(db, picked.assets[0], geminiModel, onStage);
 }
 
 /** Return a real failure, not fake OCR results; keep the image for Retry. */
-export async function readPhoto(asset: Photo, geminiModel?: string | null, onStage?: (stage: 'preparation' | 'lecture') => void): Promise<ScanResult> {
+export async function readPhoto(db: Db, asset: Photo, geminiModel?: string | null, onStage?: (stage: 'preparation' | 'lecture') => void): Promise<ScanResult> {
+  if (!privateScan) {
+    try {
+      onStage?.('lecture');
+      const reader = requireNativeModule<{ readLines(source: string): Promise<OcrLine[]> }>('Bch7alReceiptReader');
+      const lines = await reader.readLines(asset.uri);
+      const result = parseReceipt(toRows(lines));
+      return { ...result, engine: 'local', photo: asset,
+        warning: result.items.length ? 'Vérifie les noms, quantités et prix avant de sauvegarder.' :
+          'Aucun article reconnu. Essaie une photo nette avec du texte en caractères latins ou saisis les articles à la main.' };
+    } catch {
+      return { ...parseReceipt([]), engine: 'local', photo: asset,
+        warning: 'Lecture sur le téléphone impossible. Réessaie ou utilise la saisie manuelle.' };
+    }
+  }
   const requestId = asset.scanRequestId ?? newScanRequestId();
   const failed = (warning: string, ambiguous = false): ScanResult => ({
     store: null, date: null, items: [], total: null, expected: null, rows: [], stamp: null,
@@ -43,7 +58,7 @@ export async function readPhoto(asset: Photo, geminiModel?: string | null, onSta
     onStage?.('preparation');
     const small = await shrink(asset.uri);
     onStage?.('lecture');
-    const res = await secureScan(small, requestId, geminiModel);
+    const res = await secureScan(db, small, requestId, geminiModel);
     const unnamed = res.items.filter(item => item.unnamed).length;
     return { ...res, engine: 'gemini', photo: { ...asset, scanRequestId: undefined },
       ...(unnamed > 0 ? { warning: 'Certains noms sont illisibles. Vérifie-les ou réessaie.' } : {}) };
