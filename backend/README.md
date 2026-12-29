@@ -1,4 +1,12 @@
-# Phase 0 — secure scanner foundation
+# Receipt service
+
+The Play profile uses on-device recognition. Only private test builds use the Worker, which authenticates scan and credit requests with Firebase. The local configuration defaults to disabled. Deployment settings and provider credentials determine live availability. See the [release checklist](../docs/PLAY-RELEASE.md) before changing a deployment. Run `npm run test:backend` from the repository root.
+
+## Historical implementation notes
+
+The following dated phases describe earlier states. Their deployment examples and limits are historical.
+
+### Phase 0 — secure scanner foundation
 
 Draft only. No Gemini calls are enabled. The existing app is React Native / Expo, not Flutter.
 The current receipt prompt, schema, parser and model fallback originally lived in src/gemini.ts (now backend/src/gemini.ts as of Phase 0.5); preserve their behavior when migrating. Each upstream attempt (including retries) must have a separate global provider budget reservation.

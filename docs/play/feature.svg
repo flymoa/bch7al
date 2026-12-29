@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="500" viewBox="0 0 1024 500">
+  <rect width="1024" height="500" fill="#0E1340"/>
+  <circle cx="830" cy="210" r="360" fill="#182059"/>
+  <circle cx="830" cy="210" r="287" fill="#233296"/>
+  <circle cx="830" cy="210" r="210" fill="#3046dc"/>
+  <g transform="translate(89 70) scale(.75)">
+    <path d="M30 6h40a24 24 0 0 1 24 24v32a24 24 0 0 1-24 24H36L16 97l3-14A24 24 0 0 1 6 62V30A24 24 0 0 1 30 6z" fill="#ACDFEB"/>
+    <path d="M33 30h34c2 0 3 2 2 3.6L52.5 58" fill="none" stroke="#0E1340" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="50" cy="73.5" r="6.2" fill="#0E1340"/>
+  </g>
+  <g font-family="Kufam, DejaVu Sans" font-weight="800" fill="white">
+    <text x="182" y="127" font-size="46">bch7al?</text>
+    <text x="88" y="249" font-size="63">Tes courses.</text>
+    <text x="88" y="332" font-size="63" fill="#ACDFEB">Tes prix.</text>
+  </g>
+  <text x="92" y="401" font-family="IBM Plex Sans Arabic, DejaVu Sans" font-size="26" fill="white">Suis ton budget en dirhams.</text>
+  <g transform="translate(666 81) rotate(9 120 160)">
+    <path fill="#fff" d="M0 0H240V331l-15-10-15 10-15-10-15 10-15-10-15 10-15-10-15 10-15-10-15 10-15-10-15 10-15-10-15 10-15-10-15 10Z"/>
+    <g stroke="#d5d9f6" stroke-width="10" stroke-linecap="round">
+      <path d="M30 108h80m70 0h30M30 142h60m90 0h30M30 176h100m50 0h30"/>
+      <path d="M25 206H215" stroke-dasharray="6 6" stroke-width="3"/>
+    </g>
+    <path d="M30 71l35-26 33 15 45-21 59 38m-27-1 27 1-6-27" stroke="#3046dc" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="8"/>
+    <text x="30" y="265" font-size="33" font-weight="bold" font-family="DejaVu Sans" fill="#0e1340">84,50 DH</text>
+  </g>
+  <circle cx="620" cy="380" r="56" fill="#ffad96"/>
+  <path d="M595 380l17 17 33-38" stroke="#0e1340" fill="none" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

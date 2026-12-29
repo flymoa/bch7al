@@ -1,6 +1,6 @@
 # bch7al? — carnet de courses
 
-Personal Android app to record every grocery trip and build your own price history. All data stays on the phone (SQLite), no account, no internet needed.
+Android grocery journal with offline SQLite history and on-device receipt recognition. See the [Play release checklist](docs/PLAY-RELEASE.md).
 
 ## Screens (v4 « Majorelle Nuit »)
 Four tabs and one big **+** (Scanner le ticket / Saisie rapide):
@@ -10,14 +10,14 @@ Four tabs and one big **+** (Scanner le ticket / Saisie rapide):
 - **Mois**: « Ton mois » — total, estimated price effect on comparable regular purchases, what rose / fell, your basket price variation, spend by store and by week
 - **bch7al ?** (from the search): your best price and where, then type the shelf price → Ghali / Normal / Rkhis
 - **Produit**: step chart with your usual-price band, price per store, every purchase, other names read on tickets (aliases), rename / merge
-- **Nouvelle course**: store, date, items (pièce / kg / L / paquet), promo flag; after a scan only « N articles lus · Ticket X DH », dashed notes when something needs a look, « Réessayer » when Gemini fails, « Même produit que … ? » for receipt spellings
-- **Réglages**: backup to a CSV file and restore (promo flags and aliases included), budget, Gemini key, appearance
+- **Nouvelle course**: store, date, items (pièce / kg / L / paquet), promo flag; after a scan only « N articles lus · Ticket X DH », dashed notes when something needs a look, « Réessayer » when reading fails, « Même produit que … ? » for receipt spellings
+- **Réglages**: backup to a CSV file and restore (promo flags and aliases included), budget, privacy, appearance
 
 Design system: `src/tokens.ts` is the single source of truth; `docs/DESIGN.md` is generated from it (`npm run design:doc`).
 
 ## Install on your phone (simplest: cloud build, no Android Studio)
-1. Install Node.js 20+ on your computer.
-2. In this folder: `npm install --legacy-peer-deps`
+1. Install Node.js 22.18+ on your computer.
+2. In this folder: `npm ci`
 3. Create a free account on https://expo.dev, then `npx eas-cli@latest login`
 4. `npx eas-cli@latest build -p android --profile preview`
 5. When it finishes (about 10–15 min), open the link on your phone, download the **.apk** and install it (allow "install unknown apps" when asked).
@@ -29,14 +29,14 @@ Design system: `src/tokens.ts` is the single source of truth; `docs/DESIGN.md` i
 Checks: `npx tsc --noEmit`, `npx expo lint`, `npm test` (database, receipt, Gemini and v4 tests, Node 22+) and `npm run design:doc -- --check`.
 
 ## Back up regularly
-Data lives only on the phone. Use **Réglages → Sauvegarder mes courses** every few weeks; uninstalling the app deletes its data.
+Your purchase history is stored locally. Use **Réglages → Sauvegarder mes courses** every few weeks; uninstalling the app deletes its data.
 
 ## License
 
 Proprietary — all rights reserved. See [NOTICE.md](NOTICE.md).
 
 ### Receipt recognition
-Android scanning uses Gemini only. Configure an API key in Settings. On unavailable models or quota limits, the app tries another configured Flash model within a shared 65-second online request budget. No on-device OCR fallback; retry or manual entry remains available. Actual free-tier eligibility depends on the Google project. The web preview does not scan receipts.
+Android Play and preview builds use the bundled ML Kit Latin text model and the local receipt parser. They work offline. Review the recognized lines and manually enter unsupported scripts, including Arabic. Gemini is isolated to a dedicated private test configuration. See [private testing](docs/FIREBASE-RUNTIME.md). The web preview does not scan receipts.
 
 Product identification is optional: tap the search icon on a scanned product, check the commercial name in Google Search, then confirm it in the receipt review. Only the selected product label, store and a valid searchable barcode (when present) are sent to the browser. No Google Search grounding or paid Gemini API calls are added. Confirmed labels and aliases are saved with the trip; conflicting existing identities are never merged automatically.
 

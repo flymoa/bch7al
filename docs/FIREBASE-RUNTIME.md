@@ -1,37 +1,14 @@
-# Phase 0.2 — Firebase runtime (Android only)
+# Private Firebase and Gemini testing
 
-Draft; not a production scan migration. The existing local receipt and Gemini
-flows are untouched. Cloudflare /scan remains disabled. No provider key or token
-is added to any source or backend. Do not merge or deploy as a secure scanner.
+**The Play and preview profiles use local recognition.** They exclude native React Native Firebase autolinking and ignore google-services.json. The Android module bundles Google ML Kit Latin text recognition. See the [Play release checklist](PLAY-RELEASE.md) for the public release.
 
-## Architecture
+Only builds explicitly configured with `EXPO_PUBLIC_BCH7AL_SCANNER=private-gemini` use the Worker. Set that value during configuration, native build and bundling. Supply the matching Firebase client and pinned `EXPO_PUBLIC_BCH7AL_SCAN_URL`. Keep the Gemini key on the Worker. Use synthetic receipts only, with eligible adult testers in permitted regions. Do not send personal, sensitive or confidential information to free Gemini. Review [Google’s terms](https://ai.google.dev/gemini-api/terms) before testing.
 
-The security service is lazy: no Firebase dependency for app launch, manual
-entry, SQLite or shopping. The future caller must request both tokens using
-getFirebaseSecurityTokens(). For now only the internal test Settings diagnostic
-requests them. Auth uses the persisted native session or silent anonymous sign-in.
-Concurrent requests share outstanding work; SDKs handle token caching and
-refresh, and callers can explicitly force refresh. Failed operations can be
-retried. A 20-second caller deadline does not cancel a native request or start
-a duplicate. If a native call never settles, restart the test app.
+After consent, private scanning and credit checks use anonymous Firebase Auth and App Check with Play Integrity. The app sends resized synthetic receipt photos through the pinned Cloudflare Worker. The test diagnostic explicitly requests tokens independently of receipt consent. The adapter uses a native App Check bridge pinned to RNFirebase 27.2.0. Verify compatibility on upgrades.
 
-The Android provider is always Play Integrity, including debug builds. The
-pinned RNFirebase 27.2.0 modular initializeAppCheck wrapper returns synchronously
-and swallows asynchronous setup errors. The adapter instead awaits the
-registered Android TurboModule's configureProvider promise, then enables token
-refresh. Its narrow native contract is pinned to 27.2.0 and must be reviewed
-on SDK updates. Initialization failures can retry; provider-not-ready resets
-the initialization flight. No fallback provider. The internal diagnostic shows
-fixed error categories (setup, attestation, API rejection, network, quota), never
-raw SDK errors, tokens, UID, or certificate. Token acquisition is not server
-verification. No request is sent to the Worker by this service.
+## Development and standalone APK testing
 
-The validated dependency manifest, lockfile and app.json from the owner are used;
-the test script also runs the new pure/service tests. app.config.js omits
-Firebase config plugins and the file reference if the local config is absent,
-so a clean checkout can still build the legacy app without configured Firebase.
-Such a build is NOT a security-enabled test build. The local config is ignored
-by Git. Do not add a fake config or debug token. iOS/web return unsupported.
+The following workflows produce test artifacts. Sideloaded builds can have different signatures and attestation results from Play installations.
 
 ## Preferred verification — GitHub standalone test APK
 
@@ -108,12 +85,10 @@ as an update without uninstalling. Stop if Android rejects the update.
   entry, list, product search, history and month statistics. Firebase must
   not gate launch or local work. Cached tokens may still work offline;
   a forced refresh may fail/timeout. Restore connectivity and retry.
-- Repeat camera/gallery/retry/manual scan regression with the existing
-  validated scanner, in the same way as before. This phase intentionally
-  leaves the existing client-side Gemini integration and settings unchanged.
+- Repeat camera, gallery and retry checks with synthetic receipts after consent. Verify manual entry after declining.
 - Normal production release build (without the test flag) must contain no visible diagnostic section.
 
-## Sideload production gate
+## Historical sideload setup
 
 Firebase's official Play Integrity setup requires correct SHA-256 for the
 actual signing certificate and a linked Cloud project in Google Play Console.
