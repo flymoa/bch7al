@@ -1,0 +1,76 @@
+name: Android screenshots and offline OCR
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/google-play-readiness]
+    paths: ['.github/workflows/play-screenshots.yml', 'scripts/emulator-screens.sh']
+permissions:
+  contents: read
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      EXPO_PUBLIC_BCH7AL_SCANNER: local
+      EXPO_PUBLIC_BCH7AL_RUNTIME_DIAGNOSTICS: 'false'
+      EXPO_PUBLIC_BCH7AL_PRIVACY_URL: https://flymoa.github.io/bch7al/
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+      - name: Populate this disposable checkout with synthetic data only
+        run: |
+          if ! command -v convert >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq imagemagick fonts-dejavu-core
+          fi
+          convert -size 950x720 xc:white -font DejaVu-Sans-Mono -pointsize 48 -fill black \
+            -draw "text 90,95 'MARJANE' text 90,180 '01/01/2026' text 90,290 'LAIT           7.50' text 90,380 'SUCRE         12.50' text 90,510 'TOTAL         20.00'" /tmp/receipt.png
+          node <<'JS'
+          const fs = require('node:fs');
+          const entry = 'src/app/_layout.tsx';
+          const seed = `
+            await seedDemo(db);
+            const ticket = new File(Paths.cache, 'test-receipt.png');
+            if (!ticket.exists) ticket.create();
+            await ticket.write('${fs.readFileSync('/tmp/receipt.png').toString('base64')}', { encoding: 'base64' });
+            setPendingPhoto({ uri: ticket.uri });
+          `;
+          const layout = fs.readFileSync(entry, 'utf8');
+          if (!layout.includes('await onOpen(db);')) throw Error('Missing DB initialization');
+          fs.writeFileSync(entry, `import { seedDemo } from '@/demo';
+          import { File, Paths } from 'expo-file-system';
+          import { setPendingPhoto } from '@/scan';
+          ` + layout.replace('await onOpen(db);', 'await onOpen(db);' + seed));
+          JS
+      - run: npx expo prebuild --platform android --no-install
+      - name: Build emulator-only APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash scripts/emulator-screens.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-android-screens
+          path: screenshots/*.png
+          if-no-files-found: warn

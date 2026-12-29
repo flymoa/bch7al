@@ -2,7 +2,7 @@ name: Validate Play bundle
 on:
   push:
     branches: [codex/google-play-readiness]
-    paths-ignore: ['docs/**', 'README.md']
+    paths: ['src/**', 'modules/**', 'plugins/**', 'assets/**', '*.json', '*.js', 'scripts/check-*.py']
   workflow_dispatch:
 permissions:
   contents: read
