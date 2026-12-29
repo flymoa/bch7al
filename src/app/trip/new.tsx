@@ -489,7 +489,7 @@ export default function TripForm() {
               <Text style={t.label}>OÙ AS-TU FAIT TES COURSES ?</Text>
               <View style={st.wrap}>
                 {stores.map((x) => (
-                  <Pill key={x} label={x} active={!otherStore && productKey(store) === productKey(x)} onPress={() => { setOtherStore(false); setStore(x); setError(''); setSetupOpen(false); }} />
+                  <Pill store key={x} label={x} active={!otherStore && productKey(store) === productKey(x)} onPress={() => { setOtherStore(false); setStore(x); setError(''); setSetupOpen(false); }} />
                 ))}
                 <Pill label="Autre" icon="plus" active={otherStore} onPress={() => { setOtherStore(true); setStore(''); }} />
               </View>

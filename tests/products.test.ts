@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import * as D from '../src/db';
 import { basePrice, closestName, dh, packSize, productConflict, ryal, similarity, verdict } from '../src/format';
-import { productIcon, storeIcon } from '../src/icons';
+import { productIcon, storeBrand, storeIcon } from '../src/icons';
 import { receiptMemory } from '../src/receipt-matching';
 
 function adapter(): any {
@@ -99,6 +99,13 @@ async function main() {
   // icons never fall back to colour emoji, always a named icon
   assert.equal(productIcon('Lait Centrale'), 'dairy');
   assert.equal(storeIcon('Souk Had'), 'market');
+  assert.equal(storeBrand('BİM Rabat'), 'bim');
+  assert.equal(storeBrand('Carrefour-Market Casa'), 'carrefour-market');
+  assert.equal(storeBrand('Carrefour'), 'carrefour');
+  assert.equal(storeBrand('Marjane Market'), 'marjane-market');
+  assert.equal(storeBrand('مرجان'), 'marjane');
+  assert.equal(storeBrand('Aswak Assalam'), 'aswak-assalam');
+  assert.equal(storeBrand('Bimbo'), null);
 
   const db = adapter();
   await D.onOpen(db);

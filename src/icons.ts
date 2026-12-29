@@ -55,3 +55,15 @@ export function productIcon(name: string): GuessIcon {
 export function storeIcon(name: string): GuessIcon {
   return match(STORE_RULES, name) ?? 'store';
 }
+
+// Match complete brand names in receipt labels, including branch locations.
+export function storeBrand(name: string) {
+  const key = productKey(name);
+  if (/(?:^| )(?:carrefoure?|كارفور) ?(?:market|ماركت)(?: |$)/.test(key)) return 'carrefour-market';
+  if (/(?:^| )(?:carrefoure?|كارفور)(?: |$)/.test(key)) return 'carrefour';
+  if (/(?:^| )(?:marjane|مرجان) ?(?:market|ماركت)(?: |$)/.test(key)) return 'marjane-market';
+  if (/(?:^| )(?:marjane|مرجان)(?: |$)/.test(key)) return 'marjane';
+  if (/(?:^| )(?:aswa[kq] ?(?:as|es|al|el)?salam|اسواق ?السلام)(?: |$)/.test(key)) return 'aswak-assalam';
+  if (/(?:^| )(?:bim|بيم)(?: |$)/.test(key)) return 'bim';
+  return null;
+}

@@ -4,13 +4,13 @@ import { listCount } from '@/db';
 import { useSQLiteContext } from '@/sqlite';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { Animated, Easing, Modal, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type TextStyle, type ViewStyle } from 'react-native';
+import { Animated, Easing, Image, Modal, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type TextStyle, type ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, Line, Path, Pattern, Polyline, Rect } from 'react-native-svg';
 import { Icon, type IconName } from '@/components/icon';
 import { usePressScale, useReducedMotion } from '@/components/motion';
 import { money, pct, pctChange, VERDICT_WORD, type Verdict } from '@/format';
-import { productIcon, storeIcon } from '@/icons';
+import { productIcon, storeBrand, storeIcon } from '@/icons';
 import { bubble, colors, currentScheme, floatShadow, price as pc, sheet, text } from '@/theme';
 import { brand, radius, size, space } from '@/tokens';
 
@@ -166,8 +166,27 @@ export function Row({ label, onPress, leading, title, meta, price, unit, chip, r
   );
 }
 
+const logos = {
+  'carrefour': require('../../assets/stores/carrefour.png'),
+  'carrefour-market': require('../../assets/stores/carrefour-market.png'),
+  'marjane': require('../../assets/stores/marjane.png'),
+  'marjane-market': require('../../assets/stores/marjane-market.png'),
+  'aswak-assalam': require('../../assets/stores/aswak-assalam.png'),
+  'bim': require('../../assets/stores/bim.png'),
+};
+
+function StoreLogo({ name, compact = false }: { name: keyof typeof logos; compact?: boolean }) {
+  return (
+    <View style={[s.tile, s.logo, compact && s.compactLogo]}>
+      <Image accessible={false} source={logos[name]} resizeMode="contain" style={s.logoImage} />
+    </View>
+  );
+}
+
 /** Bulle-shaped tile with an icon guessed from the name. */
 export function Tile({ text: name, kind = 'product', tone = 'container', icon: forced }: { text: string; kind?: 'product' | 'store'; tone?: 'container' | 'hero'; icon?: IconName }) {
+  const logo = !forced && kind === 'store' && storeBrand(name);
+  if (logo) return <StoreLogo name={logo} />;
   const icon = forced ?? (kind === 'store' ? storeIcon(name) : productIcon(name));
   return (
     <View style={[s.tile, tone === 'hero' && { backgroundColor: colors.heroRaised }]}>
@@ -233,7 +252,8 @@ export function CheckChip({ label }: { label: string }) {
 }
 
 /** Selectable pill (stores, units, filters). Selected = solid ink. */
-export function Pill({ label, active, onPress, disabled, icon }: { label: string; active: boolean; onPress: () => void; disabled?: boolean; icon?: IconName }) {
+export function Pill({ label, active, onPress, disabled, icon, store }: { label: string; active: boolean; onPress: () => void; disabled?: boolean; store?: boolean; icon?: IconName }) {
+  const logo = store && storeBrand(label);
   return (
     <Pressable
       accessibilityRole="button"
@@ -242,7 +262,7 @@ export function Pill({ label, active, onPress, disabled, icon }: { label: string
       onPress={onPress}
       style={({ pressed }) => [s.pill, active && s.pillOn, pressed && !active && s.pressed, disabled && !active && s.disabled]}
     >
-      {icon ? <Icon name={icon} size={size.iconInline} color={active ? brand.white : colors.ink} weight={active ? 'fill' : 'regular'} /> : null}
+      {logo ? <StoreLogo name={logo} compact /> : icon ? <Icon name={icon} size={size.iconInline} color={active ? brand.white : colors.ink} weight={active ? 'fill' : 'regular'} /> : null}
       <Text style={[s.pillText, active && s.pillTextOn]} numberOfLines={1}>{label}</Text>
     </Pressable>
   );
@@ -548,6 +568,9 @@ export const s = sheet(() => ({
   hairline: { position: 'absolute', top: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: colors.line },
   rowText: { flex: 1, minWidth: 0, gap: space.xxs },
   rowEnd: { alignItems: 'flex-end', gap: space.xs },
+  logo: { backgroundColor: brand.white, width: size.lead + space.lg },
+  compactLogo: { width: size.lead, height: size.lead - space.md },
+  logoImage: { width: '86%', height: '80%' },
   tile: { width: size.lead, height: size.lead, ...bubble('sm'), backgroundColor: colors.primaryContainer, alignItems: 'center', justifyContent: 'center' },
   section: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: space.section, paddingBottom: space.sm, paddingHorizontal: space.xs },
   sectionCompact: { paddingTop: space.sm },

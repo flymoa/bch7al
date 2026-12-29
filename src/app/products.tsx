@@ -108,7 +108,7 @@ export default function Products() {
                 <View style={[st.cell, dark ? st.darkCell : [index === 0 && st.cellFirst, index === shown.length - 1 && st.cellLast]]}>
                   <Row
                     first={dark || index === 0}
-                    leading={dark ? <Tile text={p.name} /> : undefined}
+                    leading={<Tile text={p.name} />}
                     label={`${p.name}, dernier prix : ${last}, ${details}${previous ? `, ${previous}` : ''}`}
                     onPress={() => router.push(`/product/${p.id}`)}
                     title={<Text style={t.name}>{p.name}</Text>}

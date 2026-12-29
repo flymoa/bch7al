@@ -84,7 +84,7 @@ export default function Ask() {
           {picked ? (
             <>
               <Pop style={st.right}>
-                <View style={st.question}><Text style={st.questionText}>bch7al {picked.name} ?</Text></View>
+                <View style={st.question}><Tile text={picked.name} /><Text style={st.questionText}>bch7al {picked.name} ?</Text></View>
               </Pop>
               <Pop>
                 <View style={st.answer} accessible accessibilityLabel={display ? `${money(display.price)} dirhams chez ${display.store}, le ${shortDate(display.date)}${display.promo ? ', promo' : `, ${priceAgeLabel(display.date, asOf)}`}` : "Pas de prix disponible"}>
@@ -188,8 +188,8 @@ const st = sheet(() => ({
   askQ: { ...text('headlineSm'), color: colors.primary },
   content: { paddingHorizontal: size.screen, paddingBottom: space.section, gap: space.md },
   right: { alignSelf: 'flex-end', maxWidth: '86%' },
-  question: { backgroundColor: colors.primary, ...bubbleRight('lg'), paddingHorizontal: space.lg, paddingVertical: space.md },
-  questionText: { ...text('title'), color: colors.onPrimary },
+  question: { flexDirection: 'row', alignItems: 'center', gap: space.sm, backgroundColor: colors.primary, ...bubbleRight('lg'), paddingHorizontal: space.lg, paddingVertical: space.md },
+  questionText: { flexShrink: 1, ...text('title'), color: colors.onPrimary },
   answer: { backgroundColor: colors.hero, ...bubble('hero'), padding: space.xxl, gap: space.xs },
   answerOver: { ...text('overline'), color: colors.onHeroMuted },
   answerRow: { flexDirection: 'row', alignItems: 'baseline', gap: space.sm },

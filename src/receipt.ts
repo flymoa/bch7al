@@ -58,7 +58,7 @@ const DEPARTMENTS = /^(surgel[eé]s?|fromagerie|biscuiterie|fruits? et l[eé]gum
 
 export function isReceiptDepartment(name: string): boolean { return DEPARTMENTS.test(name.trim()); }
 
-const KNOWN_STORES = [...DEFAULT_STORES, 'Acima', 'Aswak Assalam', 'Label Vie', 'Carrefour Market', 'Kazyon', 'Atacadao', 'Soufi', 'El Herri'].sort((a, b) => b.length - a.length);
+const KNOWN_STORES = [...DEFAULT_STORES, 'Acima', 'Label Vie', 'Kazyon', 'Atacadao', 'Soufi', 'El Herri'].sort((a, b) => b.length - a.length);
 
 // Lines that are never products.
 const SKIP = /\b(total|sous[- ]?total|tva|t\.v\.a|ht|ttc|esp[eè]ces?|rendu|monnaie|carte|cb|visa|cash|ticket|caisse|caissier|merci|client|fid[eé]lit[eé]|points?|remise totale|net a payer|net à payer|a payer|à payer|montant|change|tel|t[eé]l[eé]phone|ice|patente|rc|if\b|cnss|adresse|capital|fiscal|editeur|cache|client divers|www|http|articles?|nombre|qt[eé] totale|solde|avoir|recu|reçu|facture|date|heure|n°|no\.|t[il1|][mnh]{1,2}bre|droits?|operation|vente|ventilation|taux|code promo|solde|offerts?|bienvenue|paiement)/i;
