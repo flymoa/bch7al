@@ -105,6 +105,37 @@ async function main() {
   assert.equal(productCategory('Coca-Cola Zero 1 L'), 'cola');
   assert.equal(productCategory('Dentifrice Rivage 50 ml'), 'toothpaste');
   assert.equal(productCategory('Produit non reconnu'), 'pack');
+  const receiptThumbnails = {
+    'Boisson gazeuse pomme 1.5L': 'soda',
+    'Boisson gazeuse 1L Hawaii': 'soda',
+    'Edam boule Acheese Au KG': 'cheese',
+    'Oland Slice 24T': 'cheese',
+    'CRÈME DESSERT CARAME': 'dessert',
+    'DESSERT CHOCO DANETT': 'dessert',
+    'DANETTE TIRAMISU 80G': 'dessert',
+    'CREME 450ML GASTRO': 'cream',
+    'Café 3 en 1 crèm Nescafe': 'coffee',
+    'CHERGUI FAWAKIH MANGUE': 'yogurtDrink',
+    'PACK GAUFRETTES CHOC': 'wafer',
+    'Filet de poulet': 'poultry',
+    'Pilon de poulet': 'poultry',
+    'Faux filet de veau au KG': 'meat',
+    'Olive vert (bla 3dem)': 'olives',
+    'Huile d’olive 1 L': 'oil',
+    'AVOCAT LOCAL (kg)': 'avocado',
+    'Burger 4P Bimbo': 'buns',
+    'PAIN DE MIE PAIN D O': 'sandwichBread',
+    '15-Lot de 3 torchons FRE': 'towel',
+    'Chewing Gum Original': 'gum',
+    'Salade': 'salad',
+    'Sach 200 g Witors': 'candy',
+    'Thé Sultan 200 g': 'tea',
+    'Sac E Shop PETI65GS': 'pack',
+  } as const;
+  for (const [label, category] of Object.entries(receiptThumbnails)) {
+    assert.equal(productCategory(label), category, label);
+  }
+
 
   const db = adapter();
   await D.onOpen(db);

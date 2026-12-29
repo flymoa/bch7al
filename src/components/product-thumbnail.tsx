@@ -4,6 +4,22 @@ import { currentScheme, sheet, useTheme } from '@/theme';
 import { radius, referencePalette, size } from '@/tokens';
 
 const thumbnails = {
+  cheese: require('../../assets/product-thumbnails/cheese.png'),
+  dessert: require('../../assets/product-thumbnails/dessert.png'),
+  soda: require('../../assets/product-thumbnails/soda.png'),
+  poultry: require('../../assets/product-thumbnails/poultry.png'),
+  olives: require('../../assets/product-thumbnails/olives.png'),
+  avocado: require('../../assets/product-thumbnails/avocado.png'),
+  coffee: require('../../assets/product-thumbnails/coffee.png'),
+  sandwichBread: require('../../assets/product-thumbnails/sandwich-bread.png'),
+  wafer: require('../../assets/product-thumbnails/wafer.png'),
+  cream: require('../../assets/product-thumbnails/cream.png'),
+  yogurtDrink: require('../../assets/product-thumbnails/yogurt-drink.png'),
+  gum: require('../../assets/product-thumbnails/gum.png'),
+  towel: require('../../assets/product-thumbnails/towel.png'),
+  buns: require('../../assets/product-thumbnails/buns.png'),
+  salad: require('../../assets/product-thumbnails/salad.png'),
+  candy: require('../../assets/product-thumbnails/candy.png'),
   herbs: require('../../assets/product-thumbnails/herbs.png'),
   onion: require('../../assets/product-thumbnails/onion.png'),
   potato: require('../../assets/product-thumbnails/potato.png'),
