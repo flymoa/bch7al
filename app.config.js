@@ -30,11 +30,15 @@ module.exports = ({ config }) => {
   const android = { ...config.android };
   if (hasFirebase) android.googleServicesFile = file;
   else delete android.googleServicesFile;
-  return {
-    ...config, android,
-    plugins: (config.plugins ?? []).filter(plugin => {
-      const name = Array.isArray(plugin) ? plugin[0] : plugin;
-      return hasFirebase || !name.startsWith('@react-native-firebase/');
-    }),
-  };
+  const plugins = (config.plugins ?? []).filter(plugin => {
+    const name = Array.isArray(plugin) ? plugin[0] : plugin;
+    return hasFirebase || !name.startsWith('@react-native-firebase/');
+  });
+  if (process.env.BCH7AL_UNSIGNED_PLAY_BUNDLE === '1') {
+    if (process.env.EAS_BUILD_PROFILE !== 'production') {
+      throw new Error('Unsigned Play bundles require the production build configuration.');
+    }
+    plugins.push('./plugins/withUnsignedPlayBundle');
+  }
+  return { ...config, android, plugins };
 };

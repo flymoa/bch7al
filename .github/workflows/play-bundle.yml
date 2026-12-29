@@ -2,7 +2,7 @@ name: Validate Play bundle
 on:
   push:
     branches: [codex/google-play-readiness]
-    paths: ['src/**', 'modules/**', 'plugins/**', 'assets/**', '*.json', '*.js', 'scripts/check-*.py']
+    paths: ['src/**', 'modules/**', 'plugins/**', 'assets/**', '*.json', '*.js', 'scripts/check-*.py', '.github/workflows/play-bundle.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
+      BCH7AL_UNSIGNED_PLAY_BUNDLE: "1"
       EAS_BUILD_PROFILE: production
       EXPO_PUBLIC_BCH7AL_SCANNER: local
       EXPO_PUBLIC_BCH7AL_RUNTIME_DIAGNOSTICS: 'false'
@@ -33,11 +34,26 @@ jobs:
       - run: npm ci
       - run: npx expo prebuild -p android --no-install
       - run: python3 scripts/check-android.py android/app/src/main/AndroidManifest.xml
-      - name: Compile a disposable test bundle with the template debug certificate
+      - name: Build the unsigned production bundle
         working-directory: android
         run: ./gradlew :app:bundleRelease --no-daemon
       - name: Verify merged manifest and 16 KB native segment alignment
         run: |
           manifest=$(find android/app/build/intermediates/merged_manifests/release -name AndroidManifest.xml -print -quit)
           python3 scripts/check-android.py "$manifest" --merged
-          python3 scripts/check-bundle.py android/app/build/outputs/bundle/release/app-release.aab
+          bundle=android/app/build/outputs/bundle/release/app-release.aab
+          python3 scripts/check-bundle.py "$bundle"
+          if unzip -Z1 "$bundle" | grep -Ei '^META-INF/[^/]+\.(SF|RSA|DSA|EC)$'; then
+            echo 'Expected an unsigned bundle'
+            exit 1
+          fi
+          sha256sum "$bundle" | tee unsigned-bundle.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bch7al-unsigned-production-aab
+          path: |
+            android/app/build/outputs/bundle/release/app-release.aab
+            unsigned-bundle.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

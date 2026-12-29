@@ -226,7 +226,7 @@ export default function Settings() {
         </Section>
 
         <Section icon="scan" title={privateScan ? 'Lecture des tickets (Gemini)' : 'Lecture et confidentialité'}>
-          <Text style={t.meta}>{privateScan ? disclosure : 'Ton téléphone lit les tickets sans envoyer les photos à un serveur. La lecture reconnaît les caractères latins. Vérifie les articles avant de les enregistrer.'}</Text>
+          <Text style={t.meta}>{privateScan ? disclosure : 'Ton téléphone lit les tickets sans envoyer les photos à un serveur. La lecture reconnaît les caractères latins. Google ML Kit peut transmettre à Google des données techniques et des mesures d’utilisation.'}</Text>
           {policyUrl?.startsWith('https://') ? (
             <Button label="Politique de confidentialité" kind="outline" onPress={() =>
               Linking.openURL(policyUrl).catch(() => Alert.alert('Impossible d’ouvrir le lien', policyUrl))
