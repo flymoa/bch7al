@@ -79,8 +79,8 @@ Meaning comes from **weight and fill first, hue second, words always**. A chip a
 
 | State | Light (bg / text) | Contrast | Dark (bg / text) | Contrast | Shape |
 |---|---|---|---|---|---|
-| Plus cher · Ghali | `#0E1340` / `#FFFFFF` | 17.71:1 | `#402C20` / `#FFBA78` | 7.85:1 | solid, heavy, caret up |
-| Moins cher · Rkhis | `#C8E6FF` / `#004C6E` | 7.18:1 | `#09332F` / `#64E3C2` | 8.72:1 | sky or teal, caret down |
+| Plus cher · Ghali | `#FCE7CC` / `#874418` | 6.08:1 | `#402C20` / `#FFBA78` | 7.85:1 | solid, heavy, caret up |
+| Moins cher · Rkhis | `#CEF1DF` / `#14654C` | 5.77:1 | `#09332F` / `#64E3C2` | 8.72:1 | sky or teal, caret down |
 | Normal · même prix | `#F0EDF3` / `#464650` | 8.04:1 | `#252840` / `#C7C5D1` | 8.47:1 | neutral, equals sign |
 | À vérifier | dashed `#464650` border | — | dashed `#C7C5D1` | — | warning diamond, no hue |
 | Erreur (destructive only) | `#8C4383` « Mûre » plum | 6.15:1 | `#FFABF0` | 11.55:1 | warning octagon + verb |

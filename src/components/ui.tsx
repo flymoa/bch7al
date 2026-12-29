@@ -4,7 +4,7 @@ import { listCount } from '@/db';
 import { useSQLiteContext } from '@/sqlite';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { Animated, Easing, Modal, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type TextStyle, type ViewStyle } from 'react-native';
+import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type TextStyle, type ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, Line, Path, Pattern, Polyline, Rect } from 'react-native-svg';
 import { Icon, type IconName } from '@/components/icon';
@@ -267,15 +267,16 @@ export function Field({ style, big, onCard, invalid, ...props }: TextInputProps 
 // ------------------------------------------------------------------ notices & empty states
 
 /** A tonal line that leads somewhere (backup reminder, recap ready…). */
-export function Notice({ icon, text: msg, onPress, kind = 'info' }: { icon: IconName; text: string; onPress?: () => void; kind?: 'info' | 'check' }) {
+export function Notice({ icon, text: msg, onPress, kind = 'info', subtle }: { icon: IconName; text: string; onPress?: () => void; kind?: 'info' | 'check'; subtle?: boolean }) {
+  const accent = subtle ? colors.primary : colors.onPrimaryContainer;
   const inner = (
     <>
-      <Icon name={icon} size={size.iconDense} color={kind === 'info' ? colors.onPrimaryContainer : pc.warnFg} />
-      <Text style={[s.noticeText, kind === 'check' && { color: pc.warnFg }]}>{msg}</Text>
-      {onPress ? <Icon name="next" size={size.iconDense} color={kind === 'info' ? colors.onPrimaryContainer : colors.muted} /> : null}
+      <Icon name={icon} size={size.iconDense} color={kind === 'info' ? accent : pc.warnFg} />
+      <Text style={[s.noticeText, subtle && s.noticeSubtleText, kind === 'check' && { color: pc.warnFg }]}>{msg}</Text>
+      {onPress ? <Icon name="next" size={size.iconDense} color={kind === 'info' ? accent : colors.muted} /> : null}
     </>
   );
-  const style = [s.notice, kind === 'check' && s.noticeCheck];
+  const style = [s.notice, subtle && s.noticeSubtle, kind === 'check' && s.noticeCheck];
   if (!onPress) return <View style={style} accessibilityLiveRegion="polite">{inner}</View>;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={msg} onPress={onPress} style={({ pressed }) => [...style, pressed && s.pressedSoft]}>
@@ -412,7 +413,7 @@ export function Bars({ rows, onPress }: { rows: { key: string; label: string; va
 // ------------------------------------------------------------------ bottom sheet (FAB menu)
 
 export function ActionSheet({ visible, onClose, title, actions }: {
-  visible: boolean; onClose: () => void; title: string; actions: { icon: IconName; label: string; meta: string; onPress: () => void }[];
+  visible: boolean; onClose: () => void; title: string; actions: { icon: IconName; label: string; meta?: string; onPress: () => void }[];
 }) {
   const insets = useSafeAreaInsets();
   const reduce = useReducedMotion();
@@ -422,23 +423,25 @@ export function ActionSheet({ visible, onClose, title, actions }: {
       <View style={[s.sheet, { paddingBottom: space.xxl + insets.bottom }]}>
         <View style={s.grabber} />
         <Text style={s.sheetTitle}>{title}</Text>
-        {actions.map((a) => (
-          <Pressable
-            key={a.label}
-            accessibilityRole="button"
-            accessibilityLabel={a.label}
-            accessibilityHint={a.meta}
-            onPress={() => { onClose(); a.onPress(); }}
-            style={({ pressed }) => [s.sheetRow, pressed && s.pressed]}
-          >
-            <View style={s.sheetIcon}><Icon name={a.icon} color={colors.onPrimaryContainer} /></View>
-            <View style={s.flex}>
-              <Text style={t.name}>{a.label}</Text>
-              <Text style={t.meta}>{a.meta}</Text>
-            </View>
-            <Icon name="next" size={size.iconDense} color={colors.muted} />
-          </Pressable>
-        ))}
+        <ScrollView bounces={false}>
+          {actions.map((a) => (
+            <Pressable
+              key={a.label}
+              accessibilityRole="button"
+              accessibilityLabel={a.label}
+              accessibilityHint={a.meta}
+              onPress={() => { onClose(); a.onPress(); }}
+              style={({ pressed }) => [s.sheetRow, pressed && s.pressed]}
+            >
+              <View style={s.sheetIcon}><Icon name={a.icon} color={colors.onPrimaryContainer} /></View>
+              <View style={s.flex}>
+                <Text style={t.name}>{a.label}</Text>
+                {a.meta ? <Text style={t.meta}>{a.meta}</Text> : null}
+              </View>
+              <Icon name="next" size={size.iconDense} color={colors.muted} />
+            </Pressable>
+          ))}
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -486,7 +489,7 @@ function BottomBar({ active, bottom, listSize }: { listSize?: number; active: Ta
     const highlight = currentScheme() === 'dark' || it.key === 'list';
     return (
       <Pressable key={it.key} accessibilityRole="tab" accessibilityLabel={badge ? `Liste, ${count} à acheter` : it.label} accessibilityState={{ selected: on }} onPress={() => !on && router.replace(it.href)} style={s.tab}>
-        <View style={[s.tabPill, on && !highlight && s.tabPillOn]}>
+        <View style={s.tabPill}>
           <Icon name={it.icon} color={on ? (highlight ? colors.primary : colors.onSecondaryContainer) : colors.muted} weight={on ? 'fill' : 'regular'} />
           {badge ? <Text style={[s.badge, on && s.badgeOn]}>{count > 99 ? '99+' : count}</Text> : null}
         </View>
@@ -569,6 +572,8 @@ export const s = sheet(() => ({
   fieldFocus: { borderColor: colors.primary, backgroundColor: colors.surface },
   fieldInvalid: { borderColor: colors.error },
   notice: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: size.button, paddingHorizontal: space.lg, paddingVertical: space.md, ...bubble('sm'), backgroundColor: colors.primaryContainer },
+  noticeSubtle: { backgroundColor: colors.surfaceContainer, borderColor: colors.line, borderWidth: 1, borderRadius: radius.md },
+  noticeSubtleText: { color: colors.ink },
   noticeCheck: { backgroundColor: 'transparent', borderWidth: 1.5, borderStyle: 'dashed', borderColor: pc.warnBorder },
   noticeText: { flex: 1, ...text('bodySm'), fontFamily: text('label').fontFamily, color: colors.onPrimaryContainer },
   empty: { alignItems: 'center', gap: space.sm, paddingHorizontal: space.xxl, paddingVertical: space.x3, borderRadius: radius.hero, backgroundColor: colors.surfaceLow, overflow: 'hidden' },
@@ -586,7 +591,7 @@ export const s = sheet(() => ({
   barTrack: { height: space.sm, borderRadius: radius.pill, backgroundColor: colors.surfaceHigh, overflow: 'hidden' },
   barFill: { height: space.sm, borderRadius: radius.pill },
   scrim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.scrim },
-  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: colors.surface, borderTopLeftRadius: radius.hero, borderTopRightRadius: radius.hero, paddingHorizontal: space.lg, paddingTop: space.md, gap: space.xs, ...floatShadow('sheet') },
+  sheet: { maxHeight: '82%', position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: colors.surface, borderTopLeftRadius: radius.hero, borderTopRightRadius: radius.hero, paddingHorizontal: space.lg, paddingTop: space.md, gap: space.xs, ...floatShadow('sheet') },
   grabber: { alignSelf: 'center', width: 32, height: 4, borderRadius: radius.pill, backgroundColor: colors.line, marginBottom: space.md },
   sheetTitle: { ...text('titleLg'), color: colors.ink, paddingHorizontal: space.sm, paddingBottom: space.sm },
   sheetRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: size.row + 8, paddingHorizontal: space.sm, borderRadius: radius.card },
@@ -594,13 +599,12 @@ export const s = sheet(() => ({
   bar: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-around', paddingTop: space.sm, paddingHorizontal: space.xs, backgroundColor: colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },
   tab: { flex: 1, minHeight: 56, alignItems: 'center', gap: space.xs },
   tabPill: { width: 56, height: 32, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  tabPillOn: { backgroundColor: colors.secondaryContainer },
   tabText: { ...text('labelSm'), color: colors.muted },
   tabTextOn: { color: colors.ink, fontFamily: text('title').fontFamily },
   tabHighlight: { color: colors.primary },
   badge: { position: 'absolute', top: -space.xxs, right: 0, minWidth: space.xl, paddingHorizontal: space.xs, borderRadius: radius.pill, backgroundColor: colors.secondaryContainer, color: colors.onSecondaryContainer, ...text('overline'), textAlign: 'center' },
   badgeOn: { backgroundColor: colors.action, color: brand.white },
-  fabWrap: { marginTop: -space.xxl, padding: space.xs, backgroundColor: colors.bg, borderRadius: radius.pill },
+  fabWrap: { marginTop: -space.xxl, padding: space.xs, backgroundColor: colors.surfaceContainer, borderRadius: radius.pill },
   fab: { width: size.fab, height: size.fab, borderRadius: radius.pill, backgroundColor: colors.action, alignItems: 'center', justifyContent: 'center', ...floatShadow('fab') },
 }));
 
