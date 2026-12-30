@@ -111,13 +111,13 @@ export const palette = {
 /** Price-direction colours. ALWAYS shown with an arrow, a +/− sign and a word. */
 export const pricePalette = {
   light: {
-    upBg: '#0E1340', upFg: '#FFFFFF', //       « Ghali / plus cher » — heavy, solid night
-    downBg: '#C8E6FF', downFg: '#004C6E', //   « Rkhis / moins cher » — light sky
+    upBg: '#FCE7CC', upFg: '#874418', //       « Ghali / plus cher » — heavy, solid night
+    downBg: '#CEF1DF', downFg: '#14654C', //   « Rkhis / moins cher » — light sky
     sameBg: '#F0EDF3', sameFg: '#464650', //   « Normal / même prix »
     warnBorder: '#464650', warnFg: '#0E1340', // « À vérifier » — dashed border, no hue
     // on the night hero block the heavy chip inverts
     upOnHeroBg: '#FFFFFF', upOnHeroFg: '#0E1340',
-    downOnHeroBg: '#C8E6FF', downOnHeroFg: '#004C6E',
+    downOnHeroBg: '#12403C', downOnHeroFg: '#9AE9D4',
     sameOnHeroBg: '#232A6B', sameOnHeroFg: '#DFE0FF',
     // charts
     chartLine: '#767681', chartAccent: '#2E3FD1', chartMin: '#007FB5', chartNeutral: '#78767C',
@@ -129,7 +129,7 @@ export const pricePalette = {
     sameBg: '#252840', sameFg: '#C7C5D1',
     warnBorder: '#C7C5D1', warnFg: '#E9E7F3',
     upOnHeroBg: '#FFFFFF', upOnHeroFg: '#1C2EC5',
-    downOnHeroBg: '#C8E6FF', downOnHeroFg: '#004C6E',
+    downOnHeroBg: '#12403C', downOnHeroFg: '#9AE9D4',
     sameOnHeroBg: '#3445D6', sameOnHeroFg: '#FFFFFF',
     chartLine: '#90909B', chartAccent: '#BDC2FF', chartMin: '#50B4F1', chartNeutral: '#919095',
     band: 'rgba(28,46,197,0.28)', motif: 'rgba(189,194,255,0.06)',
@@ -218,3 +218,21 @@ export const motion = {
 
 /** Price verdict rule: within ±5 % of your usual price is « Normal ». */
 export const verdictBand = 5;
+
+export const referencePalette = {
+  light: {
+    scanBackground: '#F6F7FC', scanTrack: '#E1E4F2', scanTip: '#EBEFFB',
+    cancelInk: '#9E3C3D', cancelSurface: '#F8EEF0', cancelBorder: '#E0C6CD',
+    budgetSurface: '#422D20', budgetInk: '#FFD2A1', budgetTrack: '#654635',
+    productTile: '#E9E8F7',
+  },
+  dark: {
+    scanBackground: '#0B0D15', scanTrack: '#22283B', scanTip: '#171B2A',
+    cancelInk: '#FFAAAA', cancelSurface: '#321F29', cancelBorder: '#593540',
+    budgetSurface: '#2B211A', budgetInk: '#FFC68C', budgetTrack: '#554033',
+    productTile: '#20263A',
+  },
+} as const;
+
+export const referenceAccent = { scanBlue: '#3857F4', scanCyan: '#23C8EA', budgetFill: '#F9A453' } as const;
+export const scanArtSize = 360;

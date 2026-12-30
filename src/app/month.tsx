@@ -1,3 +1,4 @@
+import { ProductThumbnail } from '@/components/product-thumbnail';
 // Mois (tab) — actual expenditure, comparable regular-price movement and estimated price effect.
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
@@ -134,7 +135,7 @@ export default function Month() {
             {stats.moves.length > 0 ? (
               <Group>
                 {stats.moves.slice(0, 4).map((m, k) => (
-                  <Row key={m.id} first={k === 0} multiline label={m.name} onPress={() => router.push(`/product/${m.id}`)} leading={<Tile text={m.name} />} title={m.name} meta={`avant ${money(m.before)} DH`} price={money(m.now)} unit="DH" chip={<ChangeChip from={m.before} to={m.now} />} />
+                  <Row key={m.id} first={k === 0} multiline label={m.name} onPress={() => router.push(`/product/${m.id}`)} leading={<ProductThumbnail name={m.name} />} title={m.name} meta={`avant ${money(m.before)} DH`} price={money(m.now)} unit="DH" chip={<ChangeChip from={m.before} to={m.now} />} />
                 ))}
               </Group>
             ) : null}
@@ -155,7 +156,7 @@ export default function Month() {
         <SectionHeader compact title="Là où part ton argent" />
         <Group>
           {stats.topProducts.map((p, k) => (
-            <Row key={p.id} first={k === 0} multiline label={p.name} onPress={() => router.push(`/product/${p.id}`)} leading={<Tile text={p.name} />} title={p.name} meta={`${qtyLabel(p.qty, p.unit)}${p.unit === 'kg' || p.unit === 'L' ? '' : ` ${p.unit}${p.qty > 1 ? 's' : ''}`}`} price={money(p.total)} unit="DH" />
+            <Row key={p.id} first={k === 0} multiline label={p.name} onPress={() => router.push(`/product/${p.id}`)} leading={<ProductThumbnail name={p.name} />} title={p.name} meta={`${qtyLabel(p.qty, p.unit)}${p.unit === 'kg' || p.unit === 'L' ? '' : ` ${p.unit}${p.qty > 1 ? 's' : ''}`}`} price={money(p.total)} unit="DH" />
           ))}
         </Group>
 

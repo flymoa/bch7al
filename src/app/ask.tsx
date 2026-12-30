@@ -1,3 +1,4 @@
+import { ProductThumbnail } from '@/components/product-thumbnail';
 // « bch7al … ? » — the in-shop question. Type a product, see your best price and where,
 // then type the price on the shelf and get the verdict: Ghali / Normal / Rkhis.
 import { router, useLocalSearchParams } from 'expo-router';
@@ -6,7 +7,7 @@ import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-na
 import { Icon } from '@/components/icon';
 import { FadeIn, Pop } from '@/components/motion';
 import { showToast } from '@/components/toast';
-import { Bars, Button, Empty, Field, Group, IconButton, Row, Screen, StepChart, Tile, s as ui, t } from '@/components/ui';
+import { Bars, Button, Empty, Field, Group, IconButton, Row, Screen, StepChart, s as ui, t } from '@/components/ui';
 import { addListItem, getProduct, listProducts, productHistory, type HistoryRow, type ProductRow } from '@/db';
 import { basePrice, money, parseNumber, pct, perUnit, plural, ryal, shortDate, todayIso, verdict } from '@/format';
 import { priceAgeLabel, priceReference, storePriceObservations } from '@/pricing';
@@ -84,7 +85,7 @@ export default function Ask() {
           {picked ? (
             <>
               <Pop style={st.right}>
-                <View style={st.question}><Tile text={picked.name} /><Text style={st.questionText}>bch7al {picked.name} ?</Text></View>
+                <View style={st.question}><ProductThumbnail name={picked.name} /><Text style={st.questionText}>bch7al {picked.name} ?</Text></View>
               </Pop>
               <Pop>
                 <View style={st.answer} accessible accessibilityLabel={display ? `${money(display.price)} dirhams chez ${display.store}, le ${shortDate(display.date)}${display.promo ? ', promo' : `, ${priceAgeLabel(display.date, asOf)}`}` : "Pas de prix disponible"}>
@@ -169,7 +170,7 @@ export default function Ask() {
               <Text style={[t.label, st.hint]}>{query.trim() ? 'TOUCHE UN PRODUIT' : 'TES PRODUITS HABITUELS'}</Text>
               <Group>
                 {results.map((p, i) => (
-                  <Row key={p.id} first={i === 0} label={p.name} onPress={() => pick(p)} leading={<Tile text={p.name} />} title={p.name} meta={plural(p.n, 'achat', 'achats')} price={money(p.last_price ?? 0)} unit={`DH${perUnit(p.unit)}`} />
+                  <Row key={p.id} first={i === 0} label={p.name} onPress={() => pick(p)} leading={<ProductThumbnail name={p.name} />} title={p.name} meta={plural(p.n, 'achat', 'achats')} price={money(p.last_price ?? 0)} unit={`DH${perUnit(p.unit)}`} />
                 ))}
               </Group>
             </>

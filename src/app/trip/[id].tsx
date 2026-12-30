@@ -1,3 +1,4 @@
+import { ProductThumbnail } from '@/components/product-thumbnail';
 // One trip: store, date, total, and each line with its verdict against the usual price.
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
@@ -104,7 +105,7 @@ export default function TripDetail() {
                 first={i === 0}
                 label={`Voir ${it.name}`}
                 onPress={() => router.push(`/product/${it.product_id}`)}
-                leading={<Tile text={it.name} />}
+                leading={<ProductThumbnail name={it.name} />}
                 multiline
                 title={it.name}
                 meta={`${qtyLabel(it.qty, it.unit)} × ${money(it.unit_price)}${perUnit(it.unit)}${it.promo ? ' · promo' : ''}`}

@@ -1,3 +1,4 @@
+import { ProductThumbnail } from '@/components/product-thumbnail';
 // One product's price memory: last price and verdict, the step chart with the usual-price
 // band, the price in each store, every purchase, and its other spellings (aliases).
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -159,7 +160,7 @@ export default function ProductDetail() {
         ) : (
           <View style={st.head}>
             <View style={st.titleRow}>
-              <Tile text={product.name} />
+              <ProductThumbnail name={product.name} />
               <View style={ui.flex}>
                 <Text style={st.name} numberOfLines={2}>{product.name}</Text>
                 <Text style={t.meta}>{plural(product.n, 'achat', 'achats')} · par {product.unit}</Text>

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import * as D from '../src/db';
 import { basePrice, closestName, dh, packSize, productConflict, ryal, similarity, verdict } from '../src/format';
 import { productIcon, storeBrand, storeIcon } from '../src/icons';
+import { productCategory } from '../src/product-category';
 import { receiptMemory } from '../src/receipt-matching';
 
 function adapter(): any {
@@ -106,6 +107,43 @@ async function main() {
   assert.equal(storeBrand('مرجان'), 'marjane');
   assert.equal(storeBrand('Aswak Assalam'), 'aswak-assalam');
   assert.equal(storeBrand('Bimbo'), null);
+  assert.equal(productCategory('Beurre Jaouda 200 g'), 'butter');
+  assert.equal(productCategory('Chocolat noir Jardin 100 g'), 'chocolate');
+  assert.equal(productCategory('Coca-Cola Zero 1 L'), 'cola');
+  assert.equal(productCategory('Dentifrice Rivage 50 ml'), 'toothpaste');
+  assert.equal(productCategory('Produit non reconnu'), 'pack');
+  const receiptThumbnails = {
+    'Boisson gazeuse pomme 1.5L': 'soda',
+    'Boisson gazeuse 1L Hawaii': 'soda',
+    'Edam boule Acheese Au KG': 'cheese',
+    'Oland Slice 24T': 'cheese',
+    'CRÈME DESSERT CARAME': 'dessert',
+    'DESSERT CHOCO DANETT': 'dessert',
+    'DANETTE TIRAMISU 80G': 'dessert',
+    'CREME 450ML GASTRO': 'cream',
+    'Café 3 en 1 crèm Nescafe': 'coffee',
+    'CHERGUI FAWAKIH MANGUE': 'yogurtDrink',
+    'PACK GAUFRETTES CHOC': 'wafer',
+    'Filet de poulet': 'poultry',
+    'Pilon de poulet': 'poultry',
+    'Faux filet de veau au KG': 'meat',
+    'Olive vert (bla 3dem)': 'olives',
+    'Huile d’olive 1 L': 'oil',
+    'AVOCAT LOCAL (kg)': 'avocado',
+    'Burger 4P Bimbo': 'buns',
+    'PAIN DE MIE PAIN D O': 'sandwichBread',
+    '15-Lot de 3 torchons FRE': 'towel',
+    'Chewing Gum Original': 'gum',
+    'Salade': 'salad',
+    'Sach 200 g Witors': 'candy',
+    'Thé Sultan 200 g': 'tea',
+    'Sac E Shop PETI65GS': 'pack',
+  } as const;
+  for (const [label, category] of Object.entries(receiptThumbnails)) {
+    assert.equal(productCategory(label), category, label);
+  }
+
+
 
   const db = adapter();
   await D.onOpen(db);
@@ -122,12 +160,22 @@ async function main() {
   const hist = await D.productHistory(db, milk.id);
   assert.equal(hist.filter((h) => h.promo).length, 1);
 
+  const storeScope = { store: 'Marjane' };
+  const storeMilk = await D.listProducts(db, 'lait', 'recent', 1, 0, storeScope);
+  assert.deepEqual(storeMilk.map(p => [p.last_price, p.prev_price, p.n]), [[7, null, 1]]);
+  assert.equal(await D.countCatalog(db, 'lait', 'recent', storeScope), 1);
+  assert.equal(await D.countCatalog(db, '', 'recent', { ...storeScope, promotions: true }), 0);
+  assert.deepEqual((await D.listProducts(db, '', 'recent', 10, 0, { promotions: true })).map(p => p.id), [milk.id]);
+
   // alias: a receipt spelling linked once resolves by itself next time
   await D.addAlias(db, 'LAIT CENTRALE DEMI ECR', milk.id);
   assert.equal((await D.findProduct(db, 'Lait centrale demi ecr'))!.id, milk.id);
   await D.saveTrip(db, { store: 'Marjane', date: '2026-11-02', items: [{ name: 'LAIT CENTRALE DEMI ECR', unit: 'pièce', qty: 1, unitPrice: 7.5 }] });
   milk = (await D.getProduct(db, milk.id))!;
   assert.equal(milk.n, 4, 'scanned spelling joined the same history');
+  assert.equal(await D.countCatalog(db, '', 'recent', { promotions: true }), 0);
+  assert.equal(await D.countCatalog(db, '', 'moves', storeScope), 1);
+  assert.equal((await D.listProducts(db, 'demi ecr', 'moves', 10, 0, storeScope))[0]?.prev_price, 7);
   assert.equal((await D.listProducts(db)).length, 2);
   assert.deepEqual(await D.listAliases(db, milk.id), ['lait centrale demi ecr']);
 

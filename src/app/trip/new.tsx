@@ -1,3 +1,4 @@
+import { ProductThumbnail } from '@/components/product-thumbnail';
 // Nouvelle course / Modifier: log fast in the shop (typed), or review a scanned ticket.
 // After a scan: only « N articles lus · Ticket X DH », a dashed « à vérifier » note when the
 // lines don't add up, a retry card when Gemini fails, and « Même produit que … ? » for
@@ -6,9 +7,10 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { productSearchUrl } from '@/product-search';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ScrollViewInstance, TextInputInstance } from 'react-native';
 import { Alert } from '@/alert';
+import { ScanProgress, type ScanStage } from '@/components/scan-progress';
 import { Icon } from '@/components/icon';
 import { DateSheet } from '@/components/calendar';
 import { Pop, useReducedMotion } from '@/components/motion';
@@ -48,34 +50,6 @@ const isMeasured = (unit: string) => unit === 'kg' || unit === 'L';
 const stepFor = (unit: string) => (isMeasured(unit) ? 0.25 : 1);
 const smallUnit = (unit: string) => (unit === 'L' ? 'mL' : 'g');
 
-function ScanProgress({ visible, stage }: { visible: boolean; stage: 'preparation' | 'lecture' | 'verification' }) {
-  const reduce = useReducedMotion();
-  const movement = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    if (!visible || reduce) { movement.stopAnimation(); movement.setValue(0); return; }
-    const animation = Animated.loop(Animated.sequence([
-      Animated.timing(movement, { toValue: 1, duration: 1400, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-      Animated.timing(movement, { toValue: 0, duration: 1400, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-    ]));
-    animation.start();
-    return () => { animation.stop(); movement.setValue(0); };
-  }, [visible, reduce, movement]);
-  const steps = ['Préparation de la photo', 'Lecture du ticket', 'Vérification des articles'];
-  const active = stage === 'preparation' ? 0 : stage === 'lecture' ? 1 : 2;
-  return <Modal visible={visible} animationType="fade" onRequestClose={() => {}}>
-    <View style={st.fullScan} accessibilityViewIsModal>
-      <Animated.View style={{ transform: [{ translateY: movement.interpolate({ inputRange: [0, 1], outputRange: [0, -9] }) }] }}>
-        <Image source={require('../../../assets/scan-illustration.png')} style={st.fullScanImage} resizeMode="contain" accessibilityIgnoresInvertColors />
-      </Animated.View>
-      <Text style={t.name}>Lecture de ton ticket</Text>
-      <View accessibilityLiveRegion="polite" style={st.fullScanSteps}>
-        {steps.map((label, index) => <Text key={label} style={[t.body, { color: index === active ? colors.primary : colors.muted }]}>{index < active ? '✓' : index === active ? '●' : '○'}  {label}{index === active ? '…' : ''}</Text>)}
-      </View>
-      <Text style={t.meta}>Cela peut prendre un moment. Tu pourras vérifier les articles ensuite.</Text>
-    </View>
-  </Modal>;
-}
-
 export default function TripForm() {
   const { scheme } = useTheme();
   const reduceMotion = useReducedMotion();
@@ -112,7 +86,14 @@ export default function TripForm() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
-  const [scanStage, setScanStage] = useState<'preparation' | 'lecture' | 'verification' | null>(null);
+  const [scanStage, setScanStage] = useState<ScanStage | null>(null);
+  const pendingScan = useRef<object | null>(null);
+  useEffect(() => () => { pendingScan.current = null; }, []);
+  const cancelScan = () => {
+    pendingScan.current = null;
+    setScanStage(null);
+    setScanning(false);
+  };
   const [scan, setScan] = useState<ScanState | null>(null);
   const [scanRows, setScanRows] = useState<string[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -312,19 +293,12 @@ export default function TripForm() {
   const total = items.reduce((sum, it) => sum + it.qty * it.unitPrice, 0) + stamp - discount;
 
   /** Fills the basket from a scan result (replacing an earlier scan's lines on retry). */
-  const applyScan = async (res: ScanResult) => {
-    setScanRows(res.rows);
+  const applyScan = async (res: ScanResult, request: object) => {
     if (res.items.length === 0) {
+      setScanRows(res.rows);
       setScan({ count: 0, total: res.total, lines: 0, missing: 0, unnamed: 0, warning: res.warning, photo: res.photo, failed: true, engine: res.engine, model: res.model });
       return;
     }
-    if (res.store) {
-      const known = stores.find((x) => productKey(x) === productKey(res.store!));
-      setOtherStore(!known);
-      setStore(known ?? res.store);
-      setSetupOpen(false);
-    } else setSetupOpen(true);
-    if (res.date && res.date <= todayIso()) setDate(res.date);
     // Read the complete local catalog (not the first 500 frequent products)
     // and aliases once, so Arabic/French recognition never depends on pagination.
     const [catalog, aliases] = await Promise.all([
@@ -360,6 +334,15 @@ export default function TripForm() {
         suggest: close ? { id: close.id, name: close.name, unit: close.unit, avg: close.avg_price } : undefined,
       });
     }
+    if (pendingScan.current !== request) return;
+    setScanRows(res.rows);
+    if (res.store) {
+      const known = stores.find((x) => productKey(x) === productKey(res.store!));
+      setOtherStore(!known);
+      setStore(known ?? res.store);
+      setSetupOpen(false);
+    } else setSetupOpen(true);
+    if (res.date && res.date <= todayIso()) setDate(res.date);
     setItems((cur) => [...cur.filter((x) => !x.scanned), ...lines.map((l) => ({ ...l, id: nextLineId++ }))]);
     setStampText(res.stamp ? money(res.stamp) : '');
     setDiscountText(res.discount ? money(res.discount) : '');
@@ -384,22 +367,28 @@ export default function TripForm() {
   };
 
   const runScan = async (source: 'camera' | 'gallery' | 'photo' | 'retry') => {
+    if (pendingScan.current) return;
+    const request = {};
+    pendingScan.current = request;
+    const isCurrent = () => pendingScan.current === request;
+    const onStage = (stage: ScanStage) => { if (isCurrent()) setScanStage(stage); };
     setError('');
     setLookup(null);
     setScanning(true);
     setScanStage(null);
     try {
       const model = await getPref(db, 'geminiModel');
-      const res = source === 'retry' ? (lastPhoto.current ? await readPhoto(lastPhoto.current, model, setScanStage) : null) : await scanReceipt(source, model, setScanStage);
-      if (!res) return;
-      setScanStage('verification');
+      if (!isCurrent()) return;
+      const res = source === 'retry' ? (lastPhoto.current ? await readPhoto(lastPhoto.current, model, onStage) : null) : await scanReceipt(source, model, onStage);
+      if (!res || !isCurrent()) return;
+      onStage('verification');
       if (res.photo) lastPhoto.current = res.photo;
       if (res.model && res.model !== model) await setPref(db, 'geminiModel', res.model);
-      await applyScan(res);
+      if (isCurrent()) await applyScan(res, request);
     } catch (e) {
-      setScan({ count: 0, total: null, lines: 0, missing: 0, unnamed: 0, warning: String((e as Error).message ?? e), failed: true, photo: lastPhoto.current });
+      if (isCurrent()) setScan({ count: 0, total: null, lines: 0, missing: 0, unnamed: 0, warning: String((e as Error).message ?? e), failed: true, photo: lastPhoto.current });
     } finally {
-      setScanning(false);
+      if (isCurrent()) cancelScan();
     }
   };
 
@@ -625,7 +614,7 @@ export default function TripForm() {
                     <View style={st.line}>
                       {k > 0 ? <View style={st.hair} /> : null}
                       <View style={st.lineTop}>
-                        <Tile text={it.name} />
+                        <ProductThumbnail name={it.name} />
                         <View style={ui.flex}>
                           <Text style={t.name}>{it.name}</Text>
                           {it.receiptName ? <Text style={t.meta}>{it.receiptName}</Text> : null}
@@ -731,7 +720,7 @@ export default function TripForm() {
           </View>
         </ScrollView>
       </Modal>
-      <ScanProgress visible={scanning && scanStage !== null} stage={scanStage ?? 'preparation'} />
+      <ScanProgress visible={scanning && scanStage !== null} stage={scanStage ?? 'preparation'} onCancel={cancelScan} />
     </Screen>
   );
 }
@@ -749,8 +738,6 @@ const st = sheet(() => ({
   dateHint: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   scanCard: { backgroundColor: colors.primaryContainer, ...bubble('lg'), padding: space.lg, gap: space.sm },
-  fullScan: { flex: 1, backgroundColor: colors.surfaceContainer, padding: space.xl, gap: space.lg, alignItems: 'center', justifyContent: 'center' },
-  fullScanImage: { width: 240, height: 240 },
   stampOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
   stampOverlayContent: { flexGrow: 1, justifyContent: 'center', padding: space.xl },
   stampPopup: { width: '100%', maxWidth: 360, alignSelf: 'center' },
@@ -759,7 +746,6 @@ const st = sheet(() => ({
   stampImage: { width: 180, height: 180, alignSelf: 'center', marginBottom: -62, zIndex: 1 },
   stampTitle: { ...text('title'), color: colors.ink, textAlign: 'center', fontSize: 21, lineHeight: 27 },
   stampDescription: { ...text('body'), color: colors.ink, textAlign: 'center' },
-  fullScanSteps: { alignSelf: 'stretch', gap: space.md, paddingHorizontal: space.lg },
   scanIllustration: { width: 132, height: 132, alignSelf: 'center' },
   scanHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   scanText: { flex: 1, ...text('title'), color: colors.onPrimaryContainer },

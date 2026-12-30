@@ -265,29 +265,49 @@ const PRODUCT_SELECT = `
   FROM products p`;
 
 type ProductOrder = 'name' | 'frequent' | 'recent' | 'moves';
-function catalogFilter(search: string) {
+type CatalogScope = { store?: string; promotions?: boolean };
+function catalogFilter(search: string, scope: CatalogScope = {}) {
   const key = productKey(search);
   const pattern = '%' + key.replace(/[%_]/g, '') + '%';
-  return key ? { sql: 'WHERE (p.key LIKE ? OR EXISTS (SELECT 1 FROM aliases a WHERE a.product_id = p.id AND a.key LIKE ? AND NOT EXISTS (SELECT 1 FROM products c WHERE c.key = a.key AND c.id <> p.id)))', args: [pattern, pattern] } : { sql: '', args: [] as string[] };
+  const conditions: string[] = [];
+  const args: string[] = [];
+  if (key) {
+    conditions.push('(p.key LIKE ? OR EXISTS (SELECT 1 FROM aliases a WHERE a.product_id = p.id AND a.key LIKE ? AND NOT EXISTS (SELECT 1 FROM products c WHERE c.key = a.key AND c.id <> p.id)))');
+    args.push(pattern, pattern);
+  }
+  if (scope.store) conditions.push('EXISTS (SELECT 1 FROM items i WHERE i.product_id = p.id)');
+  if (scope.promotions) conditions.push(`(SELECT i.promo FROM items i JOIN trips t ON t.id = i.trip_id
+    WHERE i.product_id = p.id ORDER BY t.date DESC, i.id DESC LIMIT 1) = 1`);
+  return {
+    sql: conditions.length ? 'WHERE ' + conditions.join(' AND ') : '',
+    args,
+    cte: scope.store ? `WITH items AS (
+      SELECT i.* FROM main.items i JOIN trips t ON t.id = i.trip_id JOIN stores s ON s.id = t.store_id WHERE s.name = ?
+    )` : '',
+    scopeArgs: scope.store ? [scope.store] : [],
+  };
 }
-export async function listProducts(db: Db, search = '', order: ProductOrder = 'name', limit = 500, offset = 0): Promise<ProductRow[]> {
-  const filter = catalogFilter(search);
+const RISING_PRICE = 'prev_price > 0 AND (last_price-prev_price)*100.0/prev_price > 0.05';
+
+export async function listProducts(db: Db, search = '', order: ProductOrder = 'name', limit = 500, offset = 0, scope?: CatalogScope): Promise<ProductRow[]> {
+  const filter = catalogFilter(search, scope);
+  const args = [...filter.scopeArgs, ...filter.args, limit, offset];
   if (order === 'moves') {
     return db.getAllAsync<ProductRow>(
-      `SELECT * FROM (${PRODUCT_SELECT} ${filter.sql}) WHERE prev_price > 0 AND (last_price-prev_price)*100.0/prev_price > 0.05 ORDER BY (last_price-prev_price)*100.0/prev_price DESC, id LIMIT ? OFFSET ?`,
-      [...filter.args, limit, offset]);
+      `${filter.cte} SELECT * FROM (${PRODUCT_SELECT} ${filter.sql}) WHERE ${RISING_PRICE} ORDER BY (last_price-prev_price)*100.0/prev_price DESC, id LIMIT ? OFFSET ?`,
+      args);
   }
   const orderBy = order === 'frequent' ? 'n DESC, p.name, p.id'
     : order === 'recent' ? '(SELECT MAX(t.date) FROM items i JOIN trips t ON t.id = i.trip_id WHERE i.product_id = p.id) DESC, p.name, p.id'
     : 'p.name COLLATE NOCASE, p.id';
-  return db.getAllAsync<ProductRow>(`${PRODUCT_SELECT} ${filter.sql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`, [...filter.args, limit, offset]);
+  return db.getAllAsync<ProductRow>(`${filter.cte} ${PRODUCT_SELECT} ${filter.sql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`, args);
 }
-export async function countCatalog(db: Db, search = '', order: ProductOrder = 'name'): Promise<number> {
-  const filter = catalogFilter(search);
+export async function countCatalog(db: Db, search = '', order: ProductOrder = 'name', scope?: CatalogScope): Promise<number> {
+  const filter = catalogFilter(search, scope);
   const sql = order === 'moves'
-    ? `SELECT COUNT(*) AS n FROM (${PRODUCT_SELECT} ${filter.sql}) WHERE prev_price > 0 AND (last_price-prev_price)*100.0/prev_price > 0.05`
+    ? `SELECT COUNT(*) AS n FROM (${PRODUCT_SELECT} ${filter.sql}) WHERE ${RISING_PRICE}`
     : `SELECT COUNT(*) AS n FROM products p ${filter.sql}`;
-  return (await db.getFirstAsync<{n:number}>(sql, filter.args))?.n ?? 0;
+  return (await db.getFirstAsync<{n:number}>(`${filter.cte} ${sql}`, [...filter.scopeArgs, ...filter.args]))?.n ?? 0;
 }
 
 /** Suggestions are ranked over lightweight identity rows, never over the capped catalogue.
